@@ -1,7 +1,10 @@
 # The Prefect worker resource (project spec §4.8, ADR-0016): a Coolify Docker Compose
 # application of its own, beside the API's docker-compose.prod.yml, so it is not
-# redeployed by every API merge. Auto Deploy stays off until NEU-2548's deploy gate:
-# until then it is deployed by hand, and redeployed after any merge carrying a migration.
+# redeployed by every API merge. It deploys on merge (once NEU-2548's manual steps are
+# done; by hand until then) behind NEU-2548's gate: its Coolify
+# pre-deployment command, `python -m tvbf.jobs.deploy_gate`, exits 1 while a job runs, so
+# Coolify stops a deploy that would end one. Every job also refuses to start when
+# `app.alembic_version` is not the image's head, which covers a deploy the gate refused.
 #
 # The same `prod` image as the API, running a Prefect process worker on pool
 # `tvbf-jobs` instead of uvicorn. No ports, no Traefik labels, and no migrations: the

@@ -190,6 +190,33 @@ def _reset_rate_limiter():
         rate_budget_module.build_limiter = original  # type: ignore[assignment]
 
 
+@pytest.fixture(autouse=True)
+def _database_at_head():
+    """Pass every job's revision check (NEU-2548), as on a correctly deployed worker.
+
+    `scheduled_main` and the weekly pass refuse to run unless
+    `app.alembic_version` holds this image's head. The suite's databases are
+    built by `create_all`, not Alembic, so they have no such table and every job
+    test would refuse. The check itself, against a real `app.alembic_version`,
+    is tested in `tests/integration/jobs/test_revision_check.py`, which asks for
+    the real one back with its `revision_check` fixture.
+
+    Without `monkeypatch`, for `_reset_rate_limiter`'s reason.
+    """
+    from tvbf.jobs import scheduled
+
+    original = scheduled.revision_mismatch
+
+    async def _at_head() -> str | None:
+        return None
+
+    scheduled.revision_mismatch = _at_head  # type: ignore[assignment]
+    try:
+        yield original
+    finally:
+        scheduled.revision_mismatch = original  # type: ignore[assignment]
+
+
 @pytest.fixture
 async def session(test_engine) -> AsyncIterator[AsyncSession]:
     maker = async_sessionmaker(test_engine, expire_on_commit=False)

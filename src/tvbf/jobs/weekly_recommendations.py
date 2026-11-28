@@ -159,6 +159,7 @@ from tvbf.jobs.scheduled import (
     job_span,
     ping_down,
     ping_up,
+    refuse_on_revision_mismatch,
     report_down,
 )
 from tvbf.llm.client import OpenAICompatClient
@@ -1167,6 +1168,21 @@ async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
     healthcheck = _healthcheck_url(settings, args)
     started = time.monotonic()
+
+    try:
+        # First, before the configuration checks and the lock: a pass on an
+        # image the database has been migrated past is wrong however it is configured,
+        # and "redeploy the worker" is the fix whatever else is (NEU-2548).
+        # Inside the handler, because a database that cannot answer is a crash
+        # outside a user's turn like any other. `--dry-run` skips it above: it
+        # is a hand-run that pings nothing and writes nothing.
+        if await refuse_on_revision_mismatch(healthcheck):
+            return 1
+    except Exception as exc:
+        log.exception("weekly recommendations revision check crashed")
+        record_handled_exception(exc)
+        await report_down(healthcheck, failure_message(exc), exc=exc)
+        return 1
 
     if not settings.recommendation_model or not settings.deepinfra_api_key:
         # Checked before the work list — and, since NEU-1110, before the lock —
