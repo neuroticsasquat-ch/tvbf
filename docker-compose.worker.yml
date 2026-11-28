@@ -1,0 +1,49 @@
+# The Prefect worker resource (project spec §4.8, ADR-0016): a Coolify Docker Compose
+# application of its own, beside the API's docker-compose.prod.yml, so it is not
+# redeployed by every API merge. Auto Deploy stays off until NEU-2548's deploy gate:
+# until then it is deployed by hand, and redeployed after any merge carrying a migration.
+#
+# The same `prod` image as the API, running a Prefect process worker on pool
+# `tvbf-jobs` instead of uvicorn. No ports, no Traefik labels, and no migrations: the
+# API's start runs those. It reaches the shared server over the `coolify` network
+# ("Connect to Predefined Network" on in Coolify).
+services:
+  tvbf-worker:
+    build:
+      context: .
+      target: prod
+    command: ["tini", "-g", "--", "/app/scripts/tvbf-worker.sh", "tvbf-jobs"]
+    # Every variable docker-compose.prod.yml passes, with the worker's own
+    # service.name, plus the two Prefect ones. A variable added to the API (here or in
+    # its Coolify UI) must be added to this resource too: the jobs run here once
+    # their cutover moves them.
+    environment:
+      DATABASE_URL: "${DATABASE_URL}"
+      ADMIN_TOKEN: "${ADMIN_TOKEN}"
+      INGEST_CONSECUTIVE_FAILURE_THRESHOLD: "10"
+      INGEST_STALE_RUN_MINUTES: "15"
+      HEALTHCHECK_CATALOG_URL: "${HEALTHCHECK_CATALOG_URL:-}"
+      HEALTHCHECK_AIRDATE_URL: "${HEALTHCHECK_AIRDATE_URL:-}"
+      LOG_LEVEL: "INFO"
+      CORS_ALLOWED_ORIGINS: "https://app.tvbingefriend.com"
+      COOKIE_DOMAIN: ".tvbingefriend.com"
+      COOKIE_SAMESITE: "lax"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      # The instrumentation contract, as the API's, under the worker's own name: a
+      # job run here is a `job <name>` trace under service.name=tvbf-worker.
+      OTEL_RESOURCE_ATTRIBUTES: "service.name=tvbf-worker,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
+      GIT_SHA: "${SOURCE_COMMIT:-unknown}"
+      # The shared server (ops docs/runbooks/prefect-server.md): http://prefect-server:4200/api,
+      # and its credential from the vault item `prefect-server`. PREFECT_API_KEY is
+      # never set: the server authenticates with the auth string alone.
+      PREFECT_API_URL: "${PREFECT_API_URL}"
+      PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING}"
+    # The worker's own endpoint (`--with-healthcheck`), with the image's Python: the
+    # image has no curl. The start period covers the script's 60 s wait for the
+    # server, the version guard and the register before the worker listens.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/health', timeout=2).status == 200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 120s

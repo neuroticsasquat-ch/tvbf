@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/usr/local \
     UV_PYTHON_DOWNLOADS=never
 
-# tini: for the Prefect worker to run under as PID 1 (its start script comes with
+# tini: for the Prefect worker to run under as PID 1 (scripts/tvbf-worker.sh,
 # project spec §4.8), so a flow run's child processes are reaped and a stop signal
 # reaches the worker (ADR-0016).
 RUN apt-get update \
@@ -66,11 +66,15 @@ COPY migrations/ migrations/
 RUN uv sync --locked --inexact --no-cache --no-dev --no-editable
 
 COPY orchestration/ orchestration/
+# The worker resource's start script (docker-compose.worker.yml, project spec §4.8).
+COPY --chmod=0755 scripts/tvbf-worker.sh scripts/tvbf-worker.sh
 
 # Not root (ops: Shared CI workflows, Decision 13; CI's image job checks it). Nothing in
 # the image is written at runtime: no volume, no bytecode (PYTHONDONTWRITEBYTECODE), and
-# migrations and the scheduled jobs only talk to Postgres. Everything above stays
-# root-owned, which the user only needs to read.
+# migrations and the scheduled jobs only talk to Postgres. The one exception is the
+# worker resource, whose Prefect keeps its home (~/.prefect) in the user's home
+# directory, so the user is created with one. Everything above stays root-owned,
+# which the user only needs to read.
 RUN useradd --system --create-home --uid 10001 tvbf
 USER tvbf
 

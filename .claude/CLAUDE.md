@@ -155,6 +155,15 @@ Push operations (no auth — CLI only, run inside the container):
 
 One FastAPI container joined to the `proxy` Docker network. Traefik routes `https://api.tvbf.localhost/` to it. The frontend SPA serves at `https://app.tvbf.localhost/`. The app reaches Postgres at `tbc_postgresql_db:5432` over the shared network. Uvicorn's `--reload` watches `/app/src` (bind-mounted from host). Docker `healthcheck:` pings `/healthz`.
 
+### The Prefect worker (prod only)
+
+In prod a second resource runs beside the API: **`tvbf-worker`**, a Coolify Docker Compose application (project `TVBF`, environment `production`) built from **`docker-compose.worker.yml`**, which uses the same `prod` image (NEU-2555, project spec §4.8, ADR-0016). It runs a Prefect process worker on pool **`tvbf-jobs`** against ops' shared server (`PREFECT_API_URL=http://prefect-server:4200/api` on the `coolify` network, `PREFECT_API_AUTH_STRING` from the vault item `prefect-server`, `PREFECT_API_KEY` never set). It has no domain, no ports and no Traefik labels, and it runs no migrations. Its command is `tini -g -- /app/scripts/tvbf-worker.sh tvbf-jobs`. In order, the script waits up to 60 s for the server's `/health`, runs the **version guard** (`flows.guard`, which exits 1 when the server is older than the installed Prefect), runs `flows.register`, and then `exec`s the worker with `--with-healthcheck`. The compose health check reads the worker's `GET :8080/health`. Any step that fails exits before a worker starts, so the container never turns healthy and Coolify keeps the old one. Localdev has no worker (spec §4.11).
+
+- **It is deployed by hand until NEU-2548**: Auto Deploy is off, and a merge to `main` redeploys only the API. It is not a second service in `docker-compose.prod.yml` for that reason: the worker must not redeploy with every API merge until the deploy gate exists. **Redeploy it after any merge that carries a migration**, because its jobs run on the image they were built from. Before a redeploy, check that the Prefect UI shows no `tvbf-` run `Running`. A stopped worker stops its flow's command, and the flow pings the job's deadman down. The run then stays `Running` until the server's heartbeat automation marks it `Crashed` (spec §4.10).
+- **A variable added to the API must be added to the worker**, both in `docker-compose.worker.yml` (beside `docker-compose.prod.yml`) and in the worker's Coolify UI, for those set only there. The jobs read the same `Settings` the API does. The worker's set is the API's plus the two Prefect variables, and `OTEL_RESOURCE_ATTRIBUTES` names `service.name=tvbf-worker`, so a job run there traces under that name in SigNoz.
+- **Running a job by hand:** *Run* on its deployment in the Prefect UI runs it as scheduled. For arguments (`--user`, `--dry-run`), `docker exec` into the `tvbf-worker` container (`python -m tvbf.jobs.<module> …`) or use the admin trigger. **No deployment takes parameters**, because `--dry-run` prints a user's watch history, and Prefect's database must never hold it. After a job's cutover, never start it in the API container: a merge can replace that container mid-run. Locally the `task` targets are unchanged (spec §4.9).
+- Until each job's cutover ticket, every schedule is registered inactive and Coolify's scheduled tasks on the API resource still run the jobs.
+
 ### Endpoint surface
 
 Path index only. **`.claude/docs/architecture-endpoints.md` is the annotated version** — read it before
@@ -425,6 +434,7 @@ orchestration/         # Prefect's own uv project, synced into /opt/prefect-venv
     wait.py            # the wait: a row with *Runs after* sleeps while a named flow has a run Pending, Running or Late (≤30 min), capped at 45 min, then runs its command whatever upstream did (NEU-2554, spec §4.6)
     jobs.py            # one flow per row, `retries=0`, no parameters: the missed-run rule, then the wait, then `run_command` with the row's argument list (NEU-2553, NEU-2554)
     register.py        # `python -m flows.register --pool tvbf-jobs`: upserts the table onto ops' shared server, prunes what it no longer names, refuses a name another pool holds; `TVBF_SCHEDULES_ACTIVE=false` forces every schedule off (NEU-2553, spec §4.7)
+    guard.py           # `python -m flows.guard`: exits 1, naming both versions, when the server runs an older Prefect than the installed one, or does not answer, or PREFECT_API_URL is unset; the worker script's step 2 (NEU-2555, spec §4.8)
   tests/               # run by `task test:flows` on Prefect's interpreter
 ```
 
