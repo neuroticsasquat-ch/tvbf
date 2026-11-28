@@ -9,7 +9,7 @@ something else — so both callers come through here.
 Current means *the newest `succeeded` set*, per project spec §9. The status
 filter is what makes an unhappy run non-destructive rather than merely recorded:
 a `failed`, `no_matches` or `insufficient_history` set is written, is newest, and
-is invisible to every reader, so a provider outage at 4am on Sunday leaves last
+is invisible to every reader, so a provider outage during the weekly pass leaves last
 week's recommendations standing instead of blanking the section.
 
 One consequence is worth stating here rather than leaving it to be rediscovered
@@ -88,8 +88,8 @@ async def list_current_recommendations(
 
     A show this reader must never be recommended is suppressed on the same terms
     and for the same reason (NEU-1175). §8's never-recommend rule was enforced
-    only at generation time, so a show added to My Shows on Monday held a card
-    until Sunday's pass superseded the whole set. Since NEU-1178 that set also
+    only at generation time, so a show added to My Shows on a Tuesday held a card
+    until the next Monday's pass superseded the whole set. Since NEU-1178 that set also
     carries the shows the reader has **dismissed**, which is what makes the
     dismiss endpoint take effect on the very next read of this function.
 

@@ -316,7 +316,7 @@ class TestSuppressingShowsTheReaderMustNeverBeRecommended:
     """NEU-1175 and NEU-1178: the never-recommend set, enforced at read time.
 
     A set is immutable, so a show the user acts on after it was generated used to
-    hold one of the twelve cards until Sunday. The suppression is a live join
+    hold one of the twelve cards until the next Monday. The suppression is a live join
     against the five sources `recommendations/exclusion.py` defines, which is what
     lets it come back when the record does — for the four §8 record sources at
     least. A dismissal is deliberately permanent, since nothing removes the row.

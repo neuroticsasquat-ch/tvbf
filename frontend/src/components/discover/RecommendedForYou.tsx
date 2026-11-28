@@ -15,7 +15,7 @@ const showIdOf = (r: Recommendation) => r.id;
  * Renders nothing at all when there has never been anything to show — no empty
  * state, no "add more shows" nudge, no spinner, no error. That covers a user
  * whose set has never been generated, one below the generation floor, one whose
- * Sunday run failed, and a request that failed outright, all identically: an
+ * Monday run failed, and a request that failed outright, all identically: an
  * empty-state panel explaining an absent feature costs a real moment of "why is
  * this broken?" while advertising machinery nobody asked about (project spec
  * §11). `DiscoverPage` applies the same rule one level up and withholds the
@@ -40,11 +40,13 @@ const showIdOf = (r: Recommendation) => r.id;
  * where an explanation costs a real moment of "why is this broken?". This line
  * is reachable only by a user who just used up every suggestion they were
  * given in this very mount, and it explains something they spent. Every cold
- * path — never generated, below the floor, a failed Sunday run, a failed
+ * path — never generated, below the floor, a failed Monday run, a failed
  * request — still renders nothing at all, and `DiscoverPage` still withholds
- * the tab for them. "Sunday" is stale: the Prefect worker runs the weekly
- * pass Mondays at 12:15 UTC (the `tvbf-weekly-recommendations` row of the
- * backend's `orchestration/flows/deployments.py`).
+ * the tab for them. The Prefect worker runs the weekly pass Mondays at 12:15
+ * UTC (the `tvbf-weekly-recommendations` row of the backend's
+ * `orchestration/flows/deployments.py`). That is Monday from UTC-12 to UTC+11
+ * and the small hours of Tuesday east of that, so "Monday" is right for nearly
+ * every reader, where the old "Sunday" was right for none (NEU-2568).
  *
  * **This is the one `ShowGrid` in the app that passes no library mark, and the
  * absence is the rule holding rather than a gap** (NEU-1184 §6). Its four
@@ -109,7 +111,7 @@ export function RecommendedForYou({ everHadRows = false }: { everHadRows?: boole
         {/* `tabIndex={-1}` so the focus move has somewhere to land when the
           last suggestion goes; it is not in the tab order. */}
         <p className="text-muted-foreground" data-recommendations-signoff tabIndex={-1}>
-          That&rsquo;s everything for this week &mdash; new recommendations on Sunday.
+          That&rsquo;s everything for this week &mdash; new recommendations on Monday.
         </p>
       </section>
     );

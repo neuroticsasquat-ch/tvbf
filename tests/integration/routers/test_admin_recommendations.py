@@ -147,7 +147,7 @@ async def test_a_user_id_narrows_the_run_to_that_account(
     session, provider, spawned, make_user, monkeypatch
 ):
     """The reason the endpoint exists: one account, after a prompt change,
-    without waiting for Sunday."""
+    without waiting for Monday."""
     from tvbf.app.schemas import RecommendationsRunRequest
 
     user = await make_user()

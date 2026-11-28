@@ -49,7 +49,7 @@ function isDiscoverTab(value: string): value is DiscoverTab {
  * **The tab is absent entirely for a user who has nothing in it**, rather than
  * present-and-disabled the way ShowDetailPage's cast and crew tabs are. The
  * cases behind an empty list are a set that has never been generated, a user
- * below the generation floor, a failed Sunday run and a failed request, and
+ * below the generation floor, a failed Monday run and a failed request, and
  * the rule for all four is the same one the section had: show nothing at all,
  * because an empty state explaining an absent feature costs a real moment of
  * "why is this broken?" while advertising machinery nobody asked about
@@ -65,7 +65,7 @@ function isDiscoverTab(value: string): value is DiscoverTab {
  * prefers it every time. Only an *unrecognised* stored value is healed —
  * deferring to Trending because the recommendations are not there is a display
  * decision for this visit, and writing it back would spend the user's stored
- * preference on one bad Sunday.
+ * preference on one bad Monday.
  *
  * **Once the tab has been shown in this mount it stays shown** (NEU-1176).
  * A recommendation card can now be acted on from the grid, so adding the last

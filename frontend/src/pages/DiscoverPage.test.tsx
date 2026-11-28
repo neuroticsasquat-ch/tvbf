@@ -251,7 +251,7 @@ describe("DiscoverPage", () => {
       "aria-selected",
       "true",
     );
-    expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+    expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
   });
 
   it("keeps saying its line after the user visits another tab and comes back", async () => {
@@ -271,12 +271,12 @@ describe("DiscoverPage", () => {
 
     await screen.findByRole("tab", { name: "My Recommendations" });
     await userEvent.click(await screen.findByRole("button", { name: /^Add .+ to My Shows$/ }));
-    expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+    expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Trending" }));
     await userEvent.click(screen.getByRole("tab", { name: "My Recommendations" }));
 
-    expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+    expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
   });
 
   it("renders no section and no error when the request fails", async () => {
@@ -328,7 +328,7 @@ describe("DiscoverPage", () => {
     );
     expect(await screen.findByRole("link", { name: /Lanterns/ })).toBeInTheDocument();
     // The stored preference is untouched: deferring is a decision for this
-    // visit, not a reason to spend the user's default on one bad Sunday.
+    // visit, not a reason to spend the user's default on one bad Monday.
     expect(window.localStorage.getItem("tvbf:str:discover-tab")).toBe("my-recommendations");
   });
 
@@ -503,7 +503,7 @@ describe("DiscoverPage", () => {
       renderWithProviders(<DiscoverPage />);
 
       await userEvent.click(await screen.findByRole("button", { name: /^Add .+ to My Shows$/ }));
-      expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+      expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
 
       const row = tabLabels();
       expect(row).toContain("My Recommendations");

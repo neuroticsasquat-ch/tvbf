@@ -172,21 +172,21 @@ describe("RecommendedForYou", () => {
     await screen.findByText("Severance");
     await userEvent.click(screen.getByRole("button", { name: /^Add .+ to My Shows$/ }));
 
-    expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+    expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     // Never `ShowGrid`'s filter copy — nothing here was filtered.
     expect(screen.queryByText(/No shows match your filters/i)).not.toBeInTheDocument();
   });
 
   it("renders nothing at all on a cold empty list", async () => {
-    // AC 5, the cold half: never generated, below the floor, a failed Sunday
+    // AC 5, the cold half: never generated, below the floor, a failed Monday
     // run and a failed request are all this same answer.
     const request = serveShrinkingList([[]]);
     renderWithProviders(<RecommendedForYou />);
 
     await waitFor(() => expect(request.calls()).toBe(1));
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(screen.queryByText(/new recommendations on Sunday/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/new recommendations on Monday/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "My Recommendations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -271,7 +271,7 @@ describe("RecommendedForYou", () => {
     await screen.findByText("Severance");
     await userEvent.click(screen.getByRole("button", { name: /Don't recommend Severance again/i }));
 
-    expect(await screen.findByText(/new recommendations on Sunday/i)).toBeInTheDocument();
+    expect(await screen.findByText(/new recommendations on Monday/i)).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(/No shows match your filters/i)).not.toBeInTheDocument();
   });
@@ -322,7 +322,7 @@ describe("RecommendedForYou", () => {
     await screen.findByText("Severance");
     await userEvent.click(screen.getByRole("button", { name: /Don't recommend Severance again/i }));
 
-    const signoff = await screen.findByText(/new recommendations on Sunday/i);
+    const signoff = await screen.findByText(/new recommendations on Monday/i);
     await waitFor(() => expect(document.activeElement).toBe(signoff));
   });
 });
