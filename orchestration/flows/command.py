@@ -25,8 +25,9 @@ from prefect.exceptions import MissingContextError
 from prefect.logging import get_run_logger
 from prefect.states import Completed, Failed
 
-# The command Coolify runs today, wrapper included (spec §3.1). The wrapper is what
-# gives a run its `job <name>` root span in SigNoz (NEU-1625), so it is not optional.
+# The command Coolify's tasks ran before the cutover, wrapper included (spec §3.1). The
+# wrapper is what gives a run its `job <name>` root span in SigNoz (NEU-1625), so it is
+# not optional.
 WRAPPER = "/usr/local/bin/opentelemetry-instrument"
 # The app's interpreter: the image's system Python, never /opt/prefect-venv's.
 PYTHON = "/usr/local/bin/python"

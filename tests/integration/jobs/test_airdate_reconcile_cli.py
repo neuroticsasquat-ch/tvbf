@@ -2,7 +2,7 @@
 
 Its own deadman, not the catalog delta's, and its own run kind. What the pass
 itself does is covered in `tests/integration/airdates/`; what is here is the
-contract Coolify and Uptime Kuma read — the exit code, the pings, and the
+contract the scheduler and Uptime Kuma read — the exit code, the pings, and the
 per-kind in-flight guard.
 """
 

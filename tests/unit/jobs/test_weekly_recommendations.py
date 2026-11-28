@@ -45,7 +45,7 @@ class TestTheArgumentContract:
             _parse_args(["--dry-run"])
 
     def test_the_bare_invocation_is_the_pass_over_everybody(self):
-        """What the Coolify schedule runs. `--user` narrows it to one account —
+        """What the Prefect schedule runs. `--user` narrows it to one account —
         a debugging affordance, and the seam NEU-1110's admin trigger is
         written against."""
         args = _parse_args([])

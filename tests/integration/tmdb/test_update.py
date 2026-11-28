@@ -217,7 +217,7 @@ async def test_a_single_day_past_the_page_cap_fails_the_run(session):
 @respx.mock
 async def test_the_job_wrapper_marks_an_unrepresentable_window_failed(session, monkeypatch):
     """The exit code has to reflect it: a delta that could not read a day must
-    not report success to Coolify."""
+    not report success to the scheduler."""
     monkeypatch.setenv("TMDB_READ_ACCESS_TOKEN", "eyJ-not-a-real-token")
     get_settings.cache_clear()
     # Relative to the real clock: the job resolves `today` itself.

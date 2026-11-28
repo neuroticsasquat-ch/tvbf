@@ -27,7 +27,7 @@ def _current_flow_run() -> FlowRun | None:
 
 
 def argv_for(row: Deployment) -> list[str]:
-    """The command a run of `row` starts: the one Coolify runs today (spec §4.3)."""
+    """The command a run of `row` starts: the job's own, behind the wrapper (spec §4.3)."""
     return [command.WRAPPER, command.PYTHON, "-m", row.module]
 
 

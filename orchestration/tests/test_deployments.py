@@ -21,15 +21,10 @@ def test_every_row_has_a_timeout() -> None:
     assert all(row.timeout_seconds > 0 for row in DEPLOYMENTS)
 
 
-def test_only_the_cut_over_rows_are_active() -> None:
-    # Each row is set active by its cutover ticket, not before (spec §4.13).
-    assert [row.flow for row in DEPLOYMENTS if row.active] == [
-        "tvbf-catalog-delta",
-        "tvbf-airdate-reconcile",
-        "tvbf-push-airs-today",
-        "tvbf-trending-snapshot",
-        "tvbf-push-events",
-    ]
+def test_every_row_is_active() -> None:
+    # The cutover is done (spec §4.13, stage 4 was NEU-2561): Prefect schedules every
+    # job, and Coolify none.
+    assert [row.flow for row in DEPLOYMENTS if not row.active] == []
 
 
 def test_every_runs_after_name_is_a_flow_in_the_table() -> None:

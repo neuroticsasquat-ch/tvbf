@@ -4,18 +4,19 @@ Standard library only. The app's suite loads this file by its path and checks th
 every row's module imports and has a `main` (`tests/unit/test_orchestration_deployments.py`),
 and the app's environment has no Prefect.
 
-Once a job's cutover is done, this table is the one place in the repository its
-schedule is written; until then Coolify runs it and the guide still states it. The
-trending snapshot (NEU-2556), the catalog delta and the airdate reconcile (NEU-2557) and
-the two push tasks (NEU-2559) are cut over; the weekly pass is still Coolify's. Ported
+This table is the one place in the repository a job's schedule is written. Every job is
+cut over from Coolify's scheduled tasks: the trending snapshot (NEU-2556), the catalog
+delta and the airdate reconcile (NEU-2557), the two push tasks (NEU-2559) and the weekly
+pass (NEU-2561), so every row is active. Ported
 from ss.fm's `orchestration/flows/deployments.py` (NEU-2531). Each row is a job's
 existing command, `python -m <module>` behind the OpenTelemetry wrapper (spec §4.3);
 no tvbf deployment takes a parameter (§4.9), so there is nothing to validate here.
 
-A row is inactive until its cutover ticket sets it active. The timeouts are Coolify's, as read on
-2026-11-27, trending's 10 hours for a 7-second job included: the port moves where a
-number lives, not what it is. A timeout covers the command, not the wait before it.
-`runs_after` is recorded here and acted on by the wait (§4.6).
+`active` defaults to False, so a row added later registers paused until it is set. The
+timeouts are the ones Coolify's tasks had, as read on 2026-11-27, trending's 10 hours for
+a 7-second job included: the port moves where a number lives, not what it is. A timeout
+covers the command, not the wait before it. `runs_after` is recorded here and acted on by
+the wait (§4.6).
 """
 
 from collections.abc import Mapping
@@ -116,6 +117,8 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         runs_after=("tvbf-catalog-delta", "tvbf-airdate-reconcile"),
         active=True,
     ),
+    # Cut over last (NEU-2561, spec §4.13 stage 4): it runs once a week, so its one
+    # green run takes up to seven days. Mondays, not the Sundays older text says.
     Deployment(
         flow="tvbf-weekly-recommendations",
         module="tvbf.jobs.weekly_recommendations",
@@ -123,6 +126,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=36000,
         deadman_env="HEALTHCHECK_RECOMMENDATIONS_URL",
         runs_after=("tvbf-catalog-delta",),
+        active=True,
     ),
 )
 

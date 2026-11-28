@@ -2,7 +2,7 @@
 
 Its own deadman, not the catalog delta's, and its own run kind. What the pass
 itself does is covered in `tests/integration/tmdb/test_trending.py`; what is
-here is the contract Coolify and Uptime Kuma read — the exit code, the
+here is the contract the scheduler and Uptime Kuma read — the exit code, the
 pings, and the per-kind in-flight guard.
 """
 
@@ -59,7 +59,7 @@ async def test_a_successful_run_exits_zero_and_pings_its_own_check(session, monk
 @respx.mock
 async def test_a_failed_run_reports_false_and_pings_down(session, monkeypatch):
     """A snapshot that resolved nothing finalizes `failed`, which is what makes
-    "the previous snapshot was kept" reach Coolify rather than pass for a quiet
+    "the previous snapshot was kept" reach the scheduler rather than pass for a quiet
     success."""
     _install(monkeypatch, "failed")
     down = respx.get(HEALTHCHECK, params={"status": "down"}).mock(return_value=httpx.Response(200))

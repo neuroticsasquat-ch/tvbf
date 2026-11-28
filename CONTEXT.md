@@ -286,7 +286,7 @@ _Avoid_: resurrected, renewed (TMDB's vocabulary has no such status; the event i
 ### Scheduled jobs
 
 **Scheduled job**:
-One of the six commands that run on a clock: the catalog delta, the airdate reconcile, the trending snapshot, the two delivery tasks and the weekly recommendations pass. Each is `python -m tvbf.jobs.<module>`, and its exit code is its result. Until its cutover a Coolify scheduled task starts it; after, a Prefect deployment does (ADR-0016).
+One of the six commands that run on a clock: the catalog delta, the airdate reconcile, the trending snapshot, the two delivery tasks and the weekly recommendations pass. Each is `python -m tvbf.jobs.<module>`, and its exit code is its result. A Prefect deployment starts it (ADR-0016); before its cutover a Coolify scheduled task did.
 _Avoid_: cron, task (a *delivery task* is a kind of job; a Coolify task is what used to start one), pipeline
 
 **Deadman**:

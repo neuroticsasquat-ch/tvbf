@@ -18,8 +18,7 @@ services:
     command: ["tini", "-g", "--", "/app/scripts/tvbf-worker.sh", "tvbf-jobs"]
     # Every variable docker-compose.prod.yml passes, with the worker's own
     # service.name, plus the two Prefect ones. A variable added to the API (here or in
-    # its Coolify UI) must be added to this resource too: the jobs run here once
-    # their cutover moves them.
+    # its Coolify UI) must be added to this resource too: every scheduled job runs here.
     environment:
       DATABASE_URL: "${DATABASE_URL}"
       ADMIN_TOKEN: "${ADMIN_TOKEN}"
