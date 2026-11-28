@@ -34,8 +34,9 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: "service.name=tvbf-worker,deployment.environment=production,service.version=${SOURCE_COMMIT:-unknown}"
       GIT_SHA: "${SOURCE_COMMIT:-unknown}"
       # The shared server (ops docs/runbooks/prefect-server.md): http://prefect-server:4200/api,
-      # and its credential from the vault item `prefect-server`. PREFECT_API_KEY is
-      # never set: the server authenticates with the auth string alone.
+      # and its credential as `prefect:<password>`, the password from the vault item
+      # `prefect-server`. The password alone gets a 401. PREFECT_API_KEY is never set:
+      # the server authenticates with the auth string alone.
       PREFECT_API_URL: "${PREFECT_API_URL}"
       PREFECT_API_AUTH_STRING: "${PREFECT_API_AUTH_STRING}"
     # The worker's own endpoint (`--with-healthcheck`), with the image's Python: the
