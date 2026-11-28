@@ -6,7 +6,8 @@ and the app's environment has no Prefect.
 
 Once a job's cutover is done, this table is the one place in the repository its
 schedule is written; until then Coolify runs it and the guide still states it. The
-trending snapshot is cut over (NEU-2556); the other five are still Coolify's. Ported
+trending snapshot (NEU-2556), the catalog delta and the airdate reconcile (NEU-2557) are
+cut over; the other three are still Coolify's. Ported
 from ss.fm's `orchestration/flows/deployments.py` (NEU-2531). Each row is a job's
 existing command, `python -m <module>` behind the OpenTelemetry wrapper (spec §4.3);
 no tvbf deployment takes a parameter (§4.9), so there is nothing to validate here.
@@ -71,7 +72,10 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         cron="0 9 * * *",
         timeout_seconds=10800,
         deadman_env="HEALTHCHECK_CATALOG_URL",
+        active=True,
     ),
+    # Cut over together with the delta (NEU-2557), so its first Prefect run has an
+    # upstream to wait on: the wait sees only runs Prefect started.
     Deployment(
         flow="tvbf-airdate-reconcile",
         module="tvbf.jobs.airdate_reconcile",
@@ -79,6 +83,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=10800,
         deadman_env="HEALTHCHECK_AIRDATE_URL",
         runs_after=("tvbf-catalog-delta",),
+        active=True,
     ),
     Deployment(
         flow="tvbf-push-airs-today",

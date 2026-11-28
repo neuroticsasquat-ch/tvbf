@@ -1,9 +1,12 @@
-"""The daily TMDB catalog delta, as a Coolify scheduled task (NEU-1035).
+"""The daily TMDB catalog delta, a scheduled job (NEU-1035).
 
-`python -m tvbf.jobs.catalog_update`. Same contract as the TV Maze daily it has
-now outlived (NEU-1050): **0 = the delta ran and succeeded, 1 = it failed**,
-with an Uptime Kuma push deadman for the case Coolify cannot report, which is the
-task never running at all.
+`python -m tvbf.jobs.catalog_update`. In prod the Prefect worker runs it, as the
+`tvbf-catalog-delta` deployment (NEU-2557); its schedule is that row of
+`orchestration/flows/deployments.py`.
+
+Same contract as the TV Maze daily it has now outlived (NEU-1050): **0 = the
+delta ran and succeeded, 1 = it failed**, with an Uptime Kuma push deadman for
+the case the scheduler cannot report, which is the job never running at all.
 
 It was a second scheduled task rather than an extension of the first because the
 two ran against different catalogs on different schedules and had to be able to
