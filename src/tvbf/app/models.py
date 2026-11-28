@@ -563,7 +563,7 @@ class UserRecommendationSet(Base):
     **This row is what makes the weekly swap atomic and non-destructive**
     (project spec §9): the pass inserts a new set with its rows, and the
     previous set simply stops being the newest. Nothing is deleted ahead of a
-    write that might fail, so a provider outage at 4am on Sunday leaves last
+    write that might fail, so a provider outage during the weekly pass leaves last
     week's recommendations standing rather than blanking the section — which is
     the single most important property of this table. A set is superseded,
     never mutated; reads take the newest row per user carrying

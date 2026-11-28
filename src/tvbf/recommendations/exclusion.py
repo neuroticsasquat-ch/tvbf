@@ -4,7 +4,7 @@ Project spec §8 says a show the user has a record for is never recommended, and
 names its four sources — My Shows membership, a show rating, any episode watch,
 any episode rating. Until NEU-1175 that sentence was enforced once, at
 generation time, in Python inside `payload.build_payload`; a show the user acted
-on afterwards kept its card until Sunday's pass superseded the whole set.
+on afterwards kept its card until the next weekly pass superseded the whole set.
 
 It is now enforced at **both** ends — at write time by the payload builder, and
 at read time by `recommendation_repo.list_current_recommendations` — which is

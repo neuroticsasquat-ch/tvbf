@@ -350,7 +350,7 @@ class TestExclusion:
 
         It is an argument, not a proof: agreement is asserted over these rows,
         not over every account. If some real account does turn out to differ, its
-        hash changes and it regenerates on its own next Sunday — self-healing,
+        hash changes and it regenerates on its own next Monday — self-healing,
         and the reason §4.5 could decline the bump.
         """
         user = await make_user()
