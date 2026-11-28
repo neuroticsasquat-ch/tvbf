@@ -238,9 +238,10 @@ tasks:
       - "{{.EXEC}} python -m tvbf.jobs.trending_snapshot"
 
   push:airs-today:
-    # The *manual* trigger. In prod this runs as a Coolify scheduled task, daily
-    # at 13:00 UTC after the catalog delta and the airdate reconcile, with its
-    # own `HEALTHCHECK_PUSH_AIRS_TODAY_URL` deadman. Refuses (exit 1) without
+    # The *manual* trigger. In prod the Prefect worker runs it (NEU-2559), on the
+    # schedule in `orchestration/flows/deployments.py`, once the day's catalog
+    # delta and airdate reconcile are done. Its own
+    # `HEALTHCHECK_PUSH_AIRS_TODAY_URL` deadman. Refuses (exit 1) without
     # VAPID keys; exit 1 otherwise only when every send failed. Poll the run
     # through `task ingest:status -- <uuid>`.
     desc: 'Send today''s airs-today push notifications (NEU-1540)'
@@ -248,8 +249,9 @@ tasks:
       - "{{.EXEC}} python -m tvbf.jobs.push_airs_today"
 
   push:events:
-    # The *manual* trigger. In prod this runs as a Coolify scheduled task, daily
-    # at 17:00 UTC after the catalog delta, with its own
+    # The *manual* trigger. In prod the Prefect worker runs it (NEU-2559), on the
+    # schedule in `orchestration/flows/deployments.py`, once the day's catalog
+    # delta and airdate reconcile are done. Its own
     # `HEALTHCHECK_PUSH_EVENTS_URL` deadman. Same refusal and exit rule as
     # `push:airs-today`.
     desc: 'Send today''s show-change push notifications, then purge 90-day-old events and deliveries (NEU-1540)'

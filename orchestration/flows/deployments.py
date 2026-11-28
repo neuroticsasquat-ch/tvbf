@@ -6,8 +6,8 @@ and the app's environment has no Prefect.
 
 Once a job's cutover is done, this table is the one place in the repository its
 schedule is written; until then Coolify runs it and the guide still states it. The
-trending snapshot (NEU-2556), the catalog delta and the airdate reconcile (NEU-2557) are
-cut over; the other three are still Coolify's. Ported
+trending snapshot (NEU-2556), the catalog delta and the airdate reconcile (NEU-2557) and
+the two push tasks (NEU-2559) are cut over; the weekly pass is still Coolify's. Ported
 from ss.fm's `orchestration/flows/deployments.py` (NEU-2531). Each row is a job's
 existing command, `python -m <module>` behind the OpenTelemetry wrapper (spec §4.3);
 no tvbf deployment takes a parameter (§4.9), so there is nothing to validate here.
@@ -85,6 +85,8 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         runs_after=("tvbf-catalog-delta",),
         active=True,
     ),
+    # Cut over after the two it waits for (NEU-2559, spec §4.13 stage 3): the wait sees
+    # only runs Prefect started, so the delta and the reconcile had to move first.
     Deployment(
         flow="tvbf-push-airs-today",
         module="tvbf.jobs.push_airs_today",
@@ -92,6 +94,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=900,
         deadman_env="HEALTHCHECK_PUSH_AIRS_TODAY_URL",
         runs_after=("tvbf-catalog-delta", "tvbf-airdate-reconcile"),
+        active=True,
     ),
     # Follows nothing, deliberately (NEU-1055): an entry TMDB created this morning is
     # dropped from today's snapshot whichever runs first. Cut over first (NEU-2556,
@@ -111,6 +114,7 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=300,
         deadman_env="HEALTHCHECK_PUSH_EVENTS_URL",
         runs_after=("tvbf-catalog-delta", "tvbf-airdate-reconcile"),
+        active=True,
     ),
     Deployment(
         flow="tvbf-weekly-recommendations",
