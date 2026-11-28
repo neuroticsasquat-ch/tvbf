@@ -226,8 +226,9 @@ tasks:
       - "{{.EXEC}} python -m tvbf.jobs.airdate_reconcile"
 
   snapshot:trending:
-    # The *manual* trigger. In prod this runs as a fourth Coolify scheduled task
-    # on the same shape as the catalog delta, with its own
+    # The *manual* trigger. In prod the Prefect worker runs it (NEU-2556), on the
+    # schedule in `orchestration/flows/deployments.py` and on the same shape as
+    # the catalog delta, with its own
     # `HEALTHCHECK_TRENDING_URL` deadman — never a shared one. Exit 0 = the
     # snapshot ran and succeeded; there is no status route of its own, so poll
     # the run through `task ingest:status -- <uuid>`.

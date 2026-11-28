@@ -122,7 +122,7 @@ def pool_twice() -> TwoRegisters:
         )
 
 
-def test_registering_creates_exactly_its_rows_each_inactive(
+def test_registering_creates_exactly_its_rows_each_as_active_as_the_table_says(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
@@ -133,7 +133,7 @@ def test_registering_creates_exactly_its_rows_each_inactive(
         assert row.name == f"{row.flow}/scheduled"
         assert [s.schedule.cron for s in deployment.schedules] == [row.cron]  # type: ignore[union-attr]
         assert [s.schedule.timezone for s in deployment.schedules] == ["UTC"]  # type: ignore[union-attr]
-        assert [s.active for s in deployment.schedules] == [False]
+        assert [s.active for s in deployment.schedules] == [row.active]
 
 
 def test_registering_twice_keeps_the_ids_and_one_schedule_each(
@@ -177,7 +177,9 @@ def test_register_makes_no_automation_and_leaves_the_servers_alone(
 def test_the_table_wins_over_a_schedule_or_pause_set_through_the_api(
     clear_server: None,
 ) -> None:
-    rows = [BY_FLOW["tvbf-trending-snapshot"]]
+    # An inactive row, whatever the table holds today, so the API's `active=True` is
+    # the thing being overruled.
+    rows = [dataclasses.replace(BY_FLOW["tvbf-trending-snapshot"], active=False)]
     _register(POOL, rows=rows)
     with _client() as client:
         deployment = client.read_deployment_by_name(BY_FLOW["tvbf-trending-snapshot"].name)
