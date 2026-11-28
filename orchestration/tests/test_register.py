@@ -2,6 +2,8 @@
 
 import contextlib
 import dataclasses
+import functools
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -122,7 +124,7 @@ def pool_twice() -> TwoRegisters:
         )
 
 
-def test_registering_creates_exactly_its_rows_each_inactive(
+def test_registering_creates_exactly_its_rows_each_as_active_as_the_table_says(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
@@ -133,7 +135,7 @@ def test_registering_creates_exactly_its_rows_each_inactive(
         assert row.name == f"{row.flow}/scheduled"
         assert [s.schedule.cron for s in deployment.schedules] == [row.cron]  # type: ignore[union-attr]
         assert [s.schedule.timezone for s in deployment.schedules] == ["UTC"]  # type: ignore[union-attr]
-        assert [s.active for s in deployment.schedules] == [False]
+        assert [s.active for s in deployment.schedules] == [row.active]
 
 
 def test_registering_twice_keeps_the_ids_and_one_schedule_each(
@@ -177,7 +179,9 @@ def test_register_makes_no_automation_and_leaves_the_servers_alone(
 def test_the_table_wins_over_a_schedule_or_pause_set_through_the_api(
     clear_server: None,
 ) -> None:
-    rows = [BY_FLOW["tvbf-trending-snapshot"]]
+    # An inactive row, whatever the table holds today, so the API's `active=True` is
+    # the thing being overruled.
+    rows = [dataclasses.replace(BY_FLOW["tvbf-trending-snapshot"], active=False)]
     _register(POOL, rows=rows)
     with _client() as client:
         deployment = client.read_deployment_by_name(BY_FLOW["tvbf-trending-snapshot"].name)
@@ -208,6 +212,26 @@ def test_tvbf_schedules_active_false_overrides_an_active_row(
     with _client() as client:
         deployment = client.read_deployment_by_name(BY_FLOW["tvbf-trending-snapshot"].name)
     assert [s.active for s in deployment.schedules] == [active]
+
+
+def test_main_logs_each_deployment(
+    clear_server: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Importing Prefect gives the root logger its handler at WARNING, so `basicConfig`
+    # in `main` did nothing and these lines never reached the worker's log. `caplog`
+    # sets no level: a record it sees is one `main` let through to the root's handlers.
+    monkeypatch.delenv(reg.SCHEDULES_ACTIVE_ENV, raising=False)
+    # The image's path, `SOURCE`, is not where CI's checkout is.
+    monkeypatch.setattr(reg, "register", functools.partial(reg.register, source=ORCHESTRATION))
+
+    assert reg.main(["--pool", POOL]) == 0
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "flows.register"]
+    for row in ROWS:
+        line = rf"registered {re.escape(row.name)} \([0-9a-f-]+\), schedule active: {row.active}"
+        assert any(re.fullmatch(line, message) for message in lines), row.name
 
 
 def test_an_unclear_schedules_flag_is_refused() -> None:

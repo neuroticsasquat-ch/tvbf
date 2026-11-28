@@ -21,9 +21,9 @@ def test_every_row_has_a_timeout() -> None:
     assert all(row.timeout_seconds > 0 for row in DEPLOYMENTS)
 
 
-def test_every_row_is_inactive() -> None:
-    # Each row is set active by its cutover ticket, not before.
-    assert [row.flow for row in DEPLOYMENTS if row.active] == []
+def test_only_the_cut_over_rows_are_active() -> None:
+    # Each row is set active by its cutover ticket, not before (spec §4.13).
+    assert [row.flow for row in DEPLOYMENTS if row.active] == ["tvbf-trending-snapshot"]
 
 
 def test_every_runs_after_name_is_a_flow_in_the_table() -> None:

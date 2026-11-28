@@ -1,6 +1,7 @@
-"""The shape every run-row-backed Coolify-scheduled job shares (NEU-1008, NEU-1035).
+"""The shape every run-row-backed scheduled job shares (NEU-1008, NEU-1035).
 
-Six jobs run on a Coolify schedule today and they do not all fit this shape.
+Six jobs run on a schedule today — five on Coolify's, the trending snapshot on the
+Prefect worker's since NEU-2556 — and they do not all fit this shape.
 Five do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
 daily trending snapshot (NEU-1055) and the two push delivery tasks (NEU-1540) —
 differing only in which run kind they take, which body they await and which
@@ -35,6 +36,15 @@ where most real crashes surface. Every other down only pings: a `cancelled`
 row (the startup sweep of a stalled run), a missing setting, failures the job
 tolerated. That is the only way a job reaches Bugsink: `init_sentry(job=…)`
 keeps log records out of it, because a job logs per failed item and carries on.
+
+**A job refuses to run on an image the database has been migrated past** (NEU-2548). The
+API migrates on every deploy and the Prefect worker is a separate resource, so
+for a while after a merge carrying a migration the worker can run old code
+against a database migrated past it. `scheduled_main` and the weekly pass therefore compare
+`app.alembic_version` with the head this image's `migrations/` carries before
+doing any work, and on a mismatch ping down and exit 1 rather than learn about
+it from whatever breaks first. It only pings: it is a deployment out of step,
+not a crash, the same class as a missing setting.
 """
 
 import asyncio
@@ -42,13 +52,16 @@ import logging
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
 import sentry_sdk
+from alembic.script import ScriptDirectory
 from opentelemetry import trace
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tvbf.catalog import models as m
 from tvbf.catalog.runs import create_run, find_live_run
@@ -129,6 +142,74 @@ def failure_message(exc: BaseException) -> str:
 def elapsed_ms(started: float) -> int:
     """Milliseconds since `started`, a `time.monotonic()` reading."""
     return round((time.monotonic() - started) * 1000)
+
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
+"""The image's own migrations: `/app/migrations` beside `/app/src` (`PYTHONPATH`).
+
+The same directory the API's `alembic upgrade head` reads at startup, so the
+head computed from it is the revision this image's code was written against.
+"""
+
+REVISION_MISMATCH = "the image and the schema disagree: redeploy the worker"
+
+
+@cache
+def image_heads() -> frozenset[str]:
+    """The head revision(s) this image carries. One, which CI's `alembic heads` holds.
+
+    Raises, naming the path, when `migrations/` is not where this file's path
+    says: a `tvbf` imported from site-packages rather than `/app/src`. The job
+    then crashes through its handler with that message rather than refusing with
+    a mismatch it never measured.
+    """
+    if not MIGRATIONS_DIR.is_dir():
+        raise RuntimeError(f"no migrations directory at {MIGRATIONS_DIR}")
+    return frozenset(ScriptDirectory(str(MIGRATIONS_DIR)).get_heads())
+
+
+async def revision_mismatch() -> str | None:
+    """None when the database is at this image's head; otherwise what each side says.
+
+    Read through `to_regclass` first, so a database Alembic has never touched
+    reads as a mismatch rather than a crash: it is the same fault, an image and
+    a database that were never reconciled.
+    """
+    async with SessionLocal() as s:
+        if (await s.execute(text("SELECT to_regclass('app.alembic_version')"))).scalar() is None:
+            database: frozenset[str] = frozenset()
+        else:
+            rows = await s.execute(text("SELECT version_num FROM app.alembic_version"))
+            database = frozenset(rows.scalars())
+    image = image_heads()
+    if database == image:
+        return None
+    return (
+        f"{REVISION_MISMATCH} (image {', '.join(sorted(image))}, "
+        f"database {', '.join(sorted(database)) or 'none'})"
+    )
+
+
+async def refuse_on_revision_mismatch(healthcheck_url: str | None) -> bool:
+    """Ping down and return True when the database has been migrated past this image.
+
+    What a job calls before any work, the weekly pass included. `revision_mismatch`
+    is looked up here at call time, which is the seam `tests/conftest.py` stubs
+    for the whole suite: its databases are built by `create_all`, not Alembic.
+    """
+    mismatch = await revision_mismatch()
+    if mismatch is None:
+        return False
+    log.error(mismatch)
+    await ping_down(healthcheck_url, mismatch)
+    return True
+
+
+async def run_checked(runner: Runner, settings: Settings, healthcheck_url: str | None) -> bool:
+    """`runner`, unless the revision check refuses first. True iff the run succeeded."""
+    if await refuse_on_revision_mismatch(healthcheck_url):
+        return False
+    return await runner(settings)
 
 
 async def _terminal_status(run_id: UUID) -> str:
@@ -224,7 +305,7 @@ def scheduled_main(
     `healthcheck_url` is a callable rather than a string because settings are
     only loaded here — and the ping on this path matters: `runner` finalizes its
     own run, so reaching the handler means the failure was *outside* it (the
-    guard query, the run insert, the status read), and none of those leave a
+    revision check, the guard query, the run insert, the status read), and none of those leave a
     `failed` row to speak for them.
 
     `job` is the module's own name (`catalog_update`), the `pipeline_mode` tag
@@ -236,7 +317,7 @@ def scheduled_main(
     init_sentry(job=job)
     with job_span(job):
         try:
-            ok = asyncio.run(runner(settings))
+            ok = asyncio.run(run_checked(runner, settings, healthcheck_url(settings)))
         except Exception as exc:
             log.exception("%s job crashed", name)
             record_handled_exception(exc)

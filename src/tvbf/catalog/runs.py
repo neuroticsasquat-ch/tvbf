@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import desc, func, select, update
+from sqlalchemy import ColumnElement, and_, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.catalog import models as m
@@ -159,20 +159,40 @@ async def find_live_run(
     NULL-progress rows entirely.
 
     Scoped to a single kind on purpose. A global check would couple every job
-    to every other — a stuck backfill would block an urgent daily.
+    to every other — a stuck backfill would block an urgent daily. The one
+    caller that wants every kind is the deploy gate, which asks
+    `find_live_runs` instead.
     """
-    cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
     result = await session.execute(
         select(m.IngestRun)
-        .where(
-            m.IngestRun.kind == kind,
-            m.IngestRun.status == "running",
-            func.coalesce(m.IngestRun.last_progress_at, m.IngestRun.started_at) > cutoff,
-        )
+        .where(m.IngestRun.kind == kind, _is_live(stale_after_minutes))
         .order_by(desc(m.IngestRun.started_at))
         .limit(1)
     )
     return result.scalars().first()
+
+
+async def find_live_runs(session: AsyncSession, *, stale_after_minutes: int) -> list[m.IngestRun]:
+    """Every in-flight run, of any kind, oldest first (NEU-2548).
+
+    Live by exactly `find_live_run`'s rule, so the deploy gate refuses a deploy
+    for precisely the runs a second trigger of the same kind would refuse to
+    start beside. A run that stopped making progress is not live here either:
+    its process is already gone, and a deploy cannot end it a second time.
+    """
+    result = await session.execute(
+        select(m.IngestRun).where(_is_live(stale_after_minutes)).order_by(m.IngestRun.started_at)
+    )
+    return list(result.scalars())
+
+
+def _is_live(stale_after_minutes: int) -> ColumnElement[bool]:
+    """`find_live_run`'s liveness rule as one predicate: running, and recently active."""
+    cutoff = datetime.now(UTC) - timedelta(minutes=stale_after_minutes)
+    return and_(
+        m.IngestRun.status == "running",
+        func.coalesce(m.IngestRun.last_progress_at, m.IngestRun.started_at) > cutoff,
+    )
 
 
 async def mark_stale_runs_cancelled(session: AsyncSession, *, stale_after_minutes: int) -> int:

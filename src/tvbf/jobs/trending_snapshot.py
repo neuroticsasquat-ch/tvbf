@@ -1,10 +1,13 @@
-"""The daily `/trending/tv/week` snapshot, as a Coolify scheduled task (NEU-1055).
+"""The daily `/trending/tv/week` snapshot, a scheduled job (NEU-1055).
 
     python -m tvbf.jobs.trending_snapshot
 
-Same contract as the two scheduled passes beside it: **0 = the snapshot ran and
-succeeded, 1 = it failed**, with an Uptime Kuma push deadman for the case Coolify
-cannot report, which is the task never running at all. The process *is* the run,
+In prod the Prefect worker runs it, as the `tvbf-trending-snapshot` deployment
+(NEU-2556); its schedule is that row of `orchestration/flows/deployments.py`.
+
+Same contract as the scheduled passes beside it: **0 = the snapshot ran and
+succeeded, 1 = it failed**, with an Uptime Kuma push deadman for the case the
+scheduler cannot report, which is the job never running at all. The process *is* the run,
 so there is no 202 and no status route of its own — poll it through the
 unfiltered `GET /admin/ingest/{run_id}`, which filters on nothing precisely so a
 run of any kind is readable.

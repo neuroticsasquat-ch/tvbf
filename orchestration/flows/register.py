@@ -288,7 +288,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="the work pool whose deployments to register",
     )
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # Not `basicConfig`: importing Prefect has already given the root logger a handler
+    # (to stderr, at WARNING), so it would do nothing and every line below would be
+    # dropped. A record from this logger propagates to that handler, which does not
+    # check the root's level.
+    logger.setLevel(logging.INFO)
     register(args.pool)
     return 0
 
