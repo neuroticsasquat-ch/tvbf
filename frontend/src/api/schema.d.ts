@@ -142,8 +142,8 @@ export interface paths {
      * Trigger Weekly Recommendations
      * @description Run the weekly recommendations pass now, optionally for one user (NEU-1110).
      *
-     *     The manual counterpart to the Sunday Coolify schedule. It exists so a prompt
-     *     change can be tried against one account without waiting for Sunday, which is
+     *     The manual counterpart to the Monday schedule the Prefect worker runs. It exists
+     *     so a prompt change can be tried against one account without waiting for Monday, which is
      *     the difference between an iteration loop measured in minutes and one measured
      *     in weeks.
      *
@@ -3126,7 +3126,7 @@ export interface components {
      *     `user_id` narrows the run to one account, which is the reason the endpoint
      *     exists: testing a prompt edit against a single user is the difference between
      *     an iteration loop measured in minutes and one measured in weeks. Omitting it
-     *     — or the body entirely — runs the same pass the Sunday schedule runs.
+     *     — or the body entirely — runs the same pass the Monday schedule runs.
      */
     RecommendationsRunRequest: {
       /** User Id */

@@ -1,8 +1,8 @@
 """The shape every run-row-backed scheduled job shares (NEU-1008, NEU-1035).
 
-Six jobs run on a schedule today — one on Coolify's, five on the Prefect
-worker's (the trending snapshot since NEU-2556, the catalog delta and the airdate
-reconciliation since NEU-2557, the two push delivery tasks since NEU-2559) — and
+Six jobs run on a schedule, all of them on the Prefect worker's
+(`orchestration/flows/deployments.py` holds each one's cron, and NEU-2556,
+NEU-2557, NEU-2559 and NEU-2561 moved them off Coolify's scheduled tasks), and
 they do not all fit this shape.
 Five do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
 daily trending snapshot (NEU-1055) and the two push delivery tasks (NEU-1540) —

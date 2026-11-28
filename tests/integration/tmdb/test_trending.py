@@ -338,7 +338,7 @@ async def test_the_run_row_counts_only_the_unmirrored_entries(session):
 async def test_an_upstream_crash_finalizes_the_run_failed(session, monkeypatch):
     """The scheduled entrypoint reads the run's terminal status to decide its own
     exit code, so an exception escaping the pass without finalizing would leave a
-    `running` row and report success to Coolify."""
+    `running` row and report success to the scheduler."""
     from tvbf.config import get_settings
 
     kept = await _seed_show(session, 7_130)

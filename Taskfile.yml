@@ -429,10 +429,12 @@ tasks:
 
   recommend:weekly:
     desc: 'Run the weekly recommendations pass now (task recommend:weekly [-- --user <uuid>])'
-    # The *manual* trigger; in prod this is a Coolify scheduled task running
-    # Sundays, on `jobs/scheduled.py`'s contract — the process is the run and
-    # the exit code is the result. `--user` narrows it to one account. A second
-    # copy running finds `pg_try_advisory_lock` held, logs, and exits 0.
+    # The *manual* trigger; in prod the Prefect worker runs it Mondays, as
+    # `tvbf-weekly-recommendations/scheduled` (its schedule is that row of
+    # `orchestration/flows/deployments.py`), on `jobs/scheduled.py`'s contract —
+    # the process is the run and the exit code is the result. `--user` narrows it
+    # to one account. A second copy running finds `pg_try_advisory_lock` held,
+    # logs, and exits 0.
     cmds:
       - >
         {{.EXEC}} python -m tvbf.jobs.weekly_recommendations

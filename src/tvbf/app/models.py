@@ -337,7 +337,7 @@ class ConnectionRequestLog(Base):
     requires the victim to delete everything, and cheaper than a nullable
     `addressee_id` plus a second code path for "the person I asked is gone".
 
-    Not otherwise pruned. A pruning job would be a fifth Coolify scheduled task
+    Not otherwise pruned. A pruning job would be another scheduled job
     with its own deadman for a few thousand rows nobody reads, and this table is
     moderation evidence — a griefer's history auto-erasing on a 30-day timer is
     precisely the wrong property for the record an admin consults.

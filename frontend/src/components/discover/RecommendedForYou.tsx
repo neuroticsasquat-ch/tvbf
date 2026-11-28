@@ -42,8 +42,9 @@ const showIdOf = (r: Recommendation) => r.id;
  * given in this very mount, and it explains something they spent. Every cold
  * path — never generated, below the floor, a failed Sunday run, a failed
  * request — still renders nothing at all, and `DiscoverPage` still withholds
- * the tab for them. "Sunday" is accurate: the weekly pass is a Coolify
- * scheduled task running Sundays.
+ * the tab for them. "Sunday" is stale: the Prefect worker runs the weekly
+ * pass Mondays at 12:15 UTC (the `tvbf-weekly-recommendations` row of the
+ * backend's `orchestration/flows/deployments.py`).
  *
  * **This is the one `ShowGrid` in the app that passes no library mark, and the
  * absence is the rule holding rather than a gap** (NEU-1184 §6). Its four

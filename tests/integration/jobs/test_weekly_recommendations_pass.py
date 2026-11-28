@@ -931,8 +931,8 @@ class TestTheAdvisoryLock:
     async def test_a_second_pass_finding_the_lock_held_exits_zero_without_working(
         self, session, user, provider
     ):
-        """A concurrent pass is not an error — failing would have Coolify notify
-        on a benign condition. Without the guard both processes read the same
+        """A concurrent pass is not an error — failing would have the scheduler
+        report a benign condition. Without the guard both processes read the same
         stale hash, both find the user dirty, and both spend a call (§10)."""
         route = _mock(_answer(_recommendation("Dark", 2017)))
 

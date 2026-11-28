@@ -220,8 +220,8 @@ async def trigger_weekly_recommendations(
 ) -> dict[str, str]:
     """Run the weekly recommendations pass now, optionally for one user (NEU-1110).
 
-    The manual counterpart to the Sunday Coolify schedule. It exists so a prompt
-    change can be tried against one account without waiting for Sunday, which is
+    The manual counterpart to the Monday schedule the Prefect worker runs. It exists
+    so a prompt change can be tried against one account without waiting for Monday, which is
     the difference between an iteration loop measured in minutes and one measured
     in weeks.
 

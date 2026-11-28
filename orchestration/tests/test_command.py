@@ -208,7 +208,7 @@ def test_only_the_wrapped_app_interpreter_is_run(argv: list[str]) -> None:
         run_command(argv, job="catalog_update", timeout_seconds=1, deadman_env=DEADMAN)
 
 
-def test_the_real_wrapper_and_interpreter_are_the_ones_coolify_runs() -> None:
+def test_the_real_wrapper_and_interpreter_are_the_ones_the_worker_runs() -> None:
     assert SHIPPED == ("/usr/local/bin/opentelemetry-instrument", "/usr/local/bin/python")
 
 

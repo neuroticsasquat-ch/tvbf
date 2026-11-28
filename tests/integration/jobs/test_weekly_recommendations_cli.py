@@ -184,7 +184,7 @@ class TestHowItRefuses:
 class TestTheDeadman:
     """The Uptime Kuma pings the schedule feeds (NEU-1111, NEU-1581).
 
-    Coolify notifies when the task *fails*; only the deadman catches the task
+    The scheduler reports a run that *fails*; only the deadman catches the job
     never running at all, and at a weekly cadence that failure is invisible for
     seven days. So every exit path is pinned here, including the two that
     deliberately stay silent.
@@ -255,7 +255,7 @@ class TestTheDeadman:
     @respx.mock
     async def test_a_pass_with_a_failed_user_pings_down(self, configured, pass_result):
         """Exit 1 and `status=down` are the same claim told to two systems:
-        Coolify sees the exit code, Kuma sees the ping."""
+        the scheduler sees the exit code, Kuma sees the ping."""
         pass_result(PassResult(succeeded=1, failed=1))
         down = respx.get(HEALTHCHECK, params={"status": "down"}).mock(
             return_value=httpx.Response(200)

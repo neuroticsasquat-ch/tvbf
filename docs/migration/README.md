@@ -1869,16 +1869,17 @@ episode, or when its sweep turn has come — `show_id % 7`, one bucket a night,
 plus a floor for anything more than fourteen days behind. Two operational
 consequences.
 
-**Schedule the airdate task after the catalog delta.** Both are Coolify
-scheduled tasks with their own healthchecks, and that separation stays right —
-one check fed by two tasks would let either keep it alive while the other
+**Schedule the airdate task after the catalog delta.** Both are scheduled jobs
+(Prefect deployments since NEU-2557) with their own healthchecks, and that
+separation stays right — one check fed by two tasks would let either keep it alive while the other
 quietly stopped. But the change-driven clause reads `tmdb_synced_at`, so an
 airdate run that starts *before* the delta sees yesterday's value and picks the
 change up a night late. A delta is minutes, so a comfortable gap is enough; the
 two cannot contend, since they hold separate `catalog.rate_budget` rows against
-separate upstreams. **Nothing in the repo can enforce this** — if the times are
-never changed the behaviour degrades to a one-night lag on delta-driven changes
-for *finished* shows only, because airing shows are reconciled nightly
+separate upstreams. Since NEU-2557 the reconcile's *Runs after* row in
+`orchestration/flows/deployments.py` holds the order, through the wait (capped at 45
+minutes); a run that starts first anyway (the cap reached, or a delta started by
+hand) degrades to a one-night lag on delta-driven changes for *finished* shows only, because airing shows are reconciled nightly
 regardless and the sweep bounds everything else at a week.
 
 **The Coolify scheduled task needs a timeout longer than the run.** Coolify caps

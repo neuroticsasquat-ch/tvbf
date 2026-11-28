@@ -3,17 +3,20 @@
     python -m tvbf.jobs.weekly_recommendations [--user <uuid>]
     python -m tvbf.jobs.weekly_recommendations --dry-run --user <uuid>
 
-The bare invocation is the pass (NEU-1109), a Coolify scheduled task running
-Mondays at 12:15 UTC (`15 12 * * 1`). The spec and older comments say Sundays;
-Coolify is what runs it. `--dry-run` (NEU-1105) compiles one user's payload,
+The bare invocation is the pass (NEU-1109). The Prefect worker runs it as
+`tvbf-weekly-recommendations/scheduled` (NEU-2561), Mondays at 12:15 UTC; that row
+of `orchestration/flows/deployments.py` is where its schedule is written, and the
+spec and older comments that say Sundays are wrong. The row's *Runs after* names
+the catalog delta, so a run waits while a delta Prefect started is still in
+flight, for at most 45 minutes. `--dry-run` (NEU-1105) compiles one user's payload,
 writes it to stdout, and exits **without calling a provider**.
 
 Follows NEU-1008 like every other scheduled job here: **the process is the run
 and the exit code is the result**, `configure_logging()` in `main()`, and its own
-`HEALTHCHECK_RECOMMENDATIONS_URL` deadman for the case Coolify cannot see, which
-is the task never firing at all (NEU-1111). Its own, never a check shared with
-the two nightly tasks: either one feeding a shared check keeps it alive while the
-other quietly stops. **The pings ride `run()` rather than
+`HEALTHCHECK_RECOMMENDATIONS_URL` deadman for the case the scheduler cannot see,
+which is the job never firing at all (NEU-1111). Its own, never a check shared with
+the nightly jobs: any one feeding a shared check keeps it alive while another
+quietly stops. **The pings ride `run()` rather than
 `jobs/scheduled.run_scheduled_delta`**, because that helper's shape is built
 around a run row this job deliberately does not have — what is shared is
 `ping_up` / `ping_down` themselves (and `report_down` for a crash, which is
@@ -38,7 +41,7 @@ find the user dirty, and both spend a call.
 heuristic, and it **releases when the connection dies**, which is exactly the
 failure mode `INGEST_STALE_RUN_MINUTES` exists to paper over for the long-running
 ingests. A second process finding it held logs and exits **0**: a concurrent pass
-is not an error, and failing would have Coolify notify on a benign condition —
+is not an error, and failing would have the scheduler report a benign condition —
 the same call `jobs/scheduled.run_scheduled_delta` makes for its in-flight guard.
 
 ## What each per-user outcome means
@@ -1043,7 +1046,7 @@ async def run_pass_if_free(settings: Settings, *, user_id: UUID | None = None) -
         if not held:
             # Somebody triggered the pass by hand minutes before the schedule
             # fired, or the last one has not finished. Benign: failing here would
-            # have Coolify notify on a condition the guard exists to produce —
+            # have the scheduler report a condition the guard exists to produce —
             # the same call `jobs/scheduled` makes for its own in-flight guard.
             log.info("another weekly recommendations pass holds the lock; nothing to do")
             return None

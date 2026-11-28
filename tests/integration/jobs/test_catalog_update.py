@@ -2,7 +2,7 @@
 
 Same contract as the TV Maze daily this outlived (NEU-1050), and since that
 one's tests went with it, this file is now the only cover for the shape both
-shared — `tvbf.jobs.scheduled`. The exit code is what Coolify reads and the
+shared — `tvbf.jobs.scheduled`. The exit code is what the scheduler reads and the
 deadman pings are what catch a task that never runs at all, so both are pinned
 here, including the two paths only the daily's file used to reach.
 """
@@ -153,7 +153,7 @@ async def test_an_unset_healthcheck_url_attempts_no_request(session, worker):
 @respx.mock
 async def test_a_cancelled_run_also_exits_nonzero(session, worker, reported):
     """`succeeded` is the only outcome that means the delta ran. A run the
-    startup cleanup cancelled did not, and Coolify has to hear about it."""
+    startup cleanup cancelled did not, and the scheduler has to hear about it."""
     worker("cancelled")
     down = respx.get(HEALTHCHECK, params={"status": "down"}).mock(return_value=httpx.Response(200))
 
@@ -181,7 +181,7 @@ async def test_a_ping_that_fails_is_swallowed(session, worker, caplog):
 
 
 def test_main_maps_the_outcome_to_an_exit_code(monkeypatch):
-    """0 = the delta ran and succeeded; 1 = it failed. Coolify reads this."""
+    """0 = the delta ran and succeeded; 1 = it failed. The scheduler reads this."""
 
     async def _ok(settings):
         return True
