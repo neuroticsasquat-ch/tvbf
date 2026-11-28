@@ -177,8 +177,8 @@ class Settings(BaseSettings):
     # cutoff turns the section off a week later with nothing anywhere saying why.
     healthcheck_trending_url: str | None = Field(default=None, alias="HEALTHCHECK_TRENDING_URL")
     # The two push delivery tasks' own deadmen (NEU-1540, superseding NEU-1484's
-    # one). Fifth and sixth scheduled tasks, fifth and sixth checks, for the rule
-    # above.
+    # one). Fifth and sixth scheduled jobs (the Prefect worker's since
+    # NEU-2559), fifth and sixth checks, for the rule above.
     healthcheck_push_airs_today_url: str | None = Field(
         default=None, alias="HEALTHCHECK_PUSH_AIRS_TODAY_URL"
     )

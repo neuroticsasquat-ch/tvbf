@@ -368,7 +368,7 @@ async def test_it_purges_nothing(session, make_user, monkeypatch):
 
 
 async def test_every_send_failing_fails_the_run(session, make_user, monkeypatch):
-    """A push service outage (or a bad key) is Coolify's business."""
+    """A push service outage (or a bad key) is the scheduler's business."""
     await seed_airs_today(session)
     await subscriber(make_user, session, "phone", "laptop")
     stub_send(monkeypatch, sender.Failed(status=503, error="unavailable"))

@@ -1,17 +1,23 @@
-"""The daily catalog-event push, as a Coolify scheduled task (NEU-1540, spec §1).
+"""The daily catalog-event push, a scheduled job (NEU-1540, spec §1).
 
     python -m tvbf.jobs.push_events
 
+In prod the Prefect worker runs it, as the `tvbf-push-events` deployment
+(NEU-2559); its schedule is that row of `orchestration/flows/deployments.py`.
+
 One of the two push delivery tasks, and the same contract as the run-row passes
 beside it: **0 = the run succeeded, 1 = it failed**, with its own
-`HEALTHCHECK_PUSH_EVENTS_URL` deadman for the case Coolify cannot report, which
-is the task never running at all. Poll a run through the unfiltered
+`HEALTHCHECK_PUSH_EVENTS_URL` deadman for the case the scheduler cannot report,
+which is the job never running at all. Poll a run through the unfiltered
 `GET /admin/ingest/{run_id}`; `shows_processed` / `shows_failed` carry the
 sent / failed counts.
 
-**Scheduled daily at 17:00 UTC, after the catalog delta** — it reads the events
-the delta detected. Nothing here can enforce that order, and the cost of getting
-it wrong is a notification a day late. It sends every fresh, still-current
+**It runs after the catalog delta and the airdate reconcile** — it reads the
+events the delta detected. Its row's *Runs after* column names both, so the
+flow waits while a run of either that Prefect started is pending, running or
+late, for at most 45 minutes, then starts this command whatever happened
+upstream (`orchestration/flows/wait.py`). A run that starts first anyway misses
+the night's events, a notification a day late. It sends every fresh, still-current
 premiere-set, premiere-moved, ended and revived event, capped per user by
 `PUSH_EVENTS_DAILY_CAP` (default `0`, no cap), then purges `catalog.show_event`
 and `app.push_delivery` rows older than 90 days.

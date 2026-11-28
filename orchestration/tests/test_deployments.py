@@ -26,7 +26,9 @@ def test_only_the_cut_over_rows_are_active() -> None:
     assert [row.flow for row in DEPLOYMENTS if row.active] == [
         "tvbf-catalog-delta",
         "tvbf-airdate-reconcile",
+        "tvbf-push-airs-today",
         "tvbf-trending-snapshot",
+        "tvbf-push-events",
     ]
 
 
