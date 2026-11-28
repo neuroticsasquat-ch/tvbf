@@ -41,8 +41,8 @@ count means something is wrong with the ingest rather than with trending.
 run leaves the previous snapshot intact rather than truncating, and a run whose
 every entry was dropped is a failed run wearing a 200 — replacing yesterday's
 usable list with an empty one on that evidence is the one outcome worse than
-serving a day-old list. The run is finalized `failed` so Coolify and the deadman
-both hear about it.
+serving a day-old list. The run is finalized `failed` so the scheduler and the
+deadman both hear about it.
 """
 
 import logging

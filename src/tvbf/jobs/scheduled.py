@@ -1,6 +1,7 @@
-"""The shape every run-row-backed Coolify-scheduled job shares (NEU-1008, NEU-1035).
+"""The shape every run-row-backed scheduled job shares (NEU-1008, NEU-1035).
 
-Six jobs run on a Coolify schedule today and they do not all fit this shape.
+Six jobs run on a schedule today — five on Coolify's, the trending snapshot on the
+Prefect worker's since NEU-2556 — and they do not all fit this shape.
 Five do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
 daily trending snapshot (NEU-1055) and the two push delivery tasks (NEU-1540) —
 differing only in which run kind they take, which body they await and which
