@@ -23,7 +23,11 @@ def test_every_row_has_a_timeout() -> None:
 
 def test_only_the_cut_over_rows_are_active() -> None:
     # Each row is set active by its cutover ticket, not before (spec §4.13).
-    assert [row.flow for row in DEPLOYMENTS if row.active] == ["tvbf-trending-snapshot"]
+    assert [row.flow for row in DEPLOYMENTS if row.active] == [
+        "tvbf-catalog-delta",
+        "tvbf-airdate-reconcile",
+        "tvbf-trending-snapshot",
+    ]
 
 
 def test_every_runs_after_name_is_a_flow_in_the_table() -> None:

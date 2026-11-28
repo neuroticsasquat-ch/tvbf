@@ -4,7 +4,7 @@
 app: `get_rate_limiter` handed them all one bucket (NEU-955), so concurrent jobs
 split a single budget and simply ran slower.
 
-A delta now runs as its own process on a Coolify schedule (NEU-1008),
+A delta now runs as its own scheduled process (NEU-1008),
 and a per-process limiter cannot see it. Two processes each pacing at the
 configured rate is twice the configured rate upstream — the NEU-955 bug back
 again, architecturally this time. So the budget lives in Postgres, which is the

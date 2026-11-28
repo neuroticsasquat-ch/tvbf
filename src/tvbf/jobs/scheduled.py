@@ -1,7 +1,8 @@
 """The shape every run-row-backed scheduled job shares (NEU-1008, NEU-1035).
 
-Six jobs run on a schedule today — five on Coolify's, the trending snapshot on the
-Prefect worker's since NEU-2556 — and they do not all fit this shape.
+Six jobs run on a schedule today — three on Coolify's, three on the Prefect
+worker's (the trending snapshot since NEU-2556, the catalog delta and the airdate
+reconciliation since NEU-2557) — and they do not all fit this shape.
 Five do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
 daily trending snapshot (NEU-1055) and the two push delivery tasks (NEU-1540) —
 differing only in which run kind they take, which body they await and which
@@ -13,11 +14,11 @@ its per-user run record), so the guard, the row and the terminal-status read
 here have nothing to act on. What it does keep is the *rules* below, which is
 the reason they are written down rather than merely implemented:
 
-- **The exit code is the result.** Coolify notifies on a task that fails, so 0
+- **The exit code is the result.** The scheduler reports a run that fails, so 0
   must mean the delta actually ran and succeeded.
 - **The work is awaited, never spawned.** `create_task` would exit 0
   immediately, every day, forever — a silent no-op that looks healthy.
-- **A deadman covers what Coolify cannot see**, which is the task never running
+- **A deadman covers what the scheduler cannot see**, which is the job never running
   at all: suspended and forgotten, container down, scheduler broken.
 
 So the shape lives here once, a new run-row-backed job supplies the three things
@@ -243,12 +244,12 @@ async def run_scheduled_delta(
         )
     if live is not None:
         # Someone triggered this by hand minutes before the schedule fired.
-        # Exit 0 — this task did nothing wrong, and failing would have Coolify
-        # notify on a benign condition.
+        # Exit 0 — this run did nothing wrong, and failing would have the
+        # scheduler report a benign condition.
         #
         # Deliberately no ping. The admin trigger pings nothing, so an up ping
         # here would report a run whose outcome we never learn: if that
-        # hand-triggered run later failed, Coolify would not see it (this
+        # hand-triggered run later failed, the scheduler would not see it (this
         # process exited 0) and the deadman would already be fed. Staying silent
         # lets the monitor's interval expire, so someone looks — a spurious
         # alert on a rare day, in exchange for never swallowing a failed one.

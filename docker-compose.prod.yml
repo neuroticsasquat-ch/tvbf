@@ -8,12 +8,16 @@ services:
       ADMIN_TOKEN: "${ADMIN_TOKEN}"
       INGEST_CONSECUTIVE_FAILURE_THRESHOLD: "10"
       INGEST_STALE_RUN_MINUTES: "15"
-      # Uptime Kuma push URL, the deadman for the TMDB catalog delta scheduled task.
-      # Coolify notifies when the task fails; only this catches it never running.
+      # Uptime Kuma push URL, the deadman for the TMDB catalog delta. A failed run
+      # is reported; only this catches it never running. The Prefect worker runs
+      # the job (NEU-2557) and reads its own copy (`docker-compose.worker.yml`);
+      # this one stays for the rollback, which puts the job back on a Coolify
+      # task in this container (project spec §4.13).
       HEALTHCHECK_CATALOG_URL: "${HEALTHCHECK_CATALOG_URL:-}"
       # The airdate reconciliation's own, never a shared one: a single check fed
-      # by both scheduled tasks is kept alive by either of them, so the day one
-      # stops running the other goes on covering for it silently.
+      # by both jobs is kept alive by either of them, so the day one stops
+      # running the other goes on covering for it silently. On the worker and
+      # here for the same reasons as the delta's.
       HEALTHCHECK_AIRDATE_URL: "${HEALTHCHECK_AIRDATE_URL:-}"
       LOG_LEVEL: "INFO"
       CORS_ALLOWED_ORIGINS: "https://app.tvbingefriend.com"
