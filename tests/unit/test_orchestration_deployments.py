@@ -39,3 +39,10 @@ def test_a_rows_module_imports_and_has_a_main(row: Any) -> None:
     module = importlib.import_module(row.module)
 
     assert callable(getattr(module, "main", None)), f"{row.module} has no main()"
+
+
+def test_the_batch_waits_outstanding_command_imports_and_has_a_main() -> None:
+    # It has no row, because nothing schedules it, but the batch wait runs it twice.
+    module = importlib.import_module(table.OUTSTANDING_MODULE)
+
+    assert callable(getattr(module, "main", None)), f"{table.OUTSTANDING_MODULE} has no main()"

@@ -12,6 +12,10 @@ pass uses, for every request a batch ended without answering or answered with
 something that cannot be believed. The rescue is driven by the requests' state,
 so any later run finishes one that stopped early; nothing schedules that run.
 
+The batch wait (`tvbf-batch-wait`, NEU-2564) runs it whenever `outstanding` says a
+batch has work, which does not count rescuable requests: a rescue left unfinished
+is picked up by a collect run by hand.
+
 With nothing open, nothing to delete and nothing rescuable it makes no provider
 call and writes nothing, so running it again on a collected batch is a no-op. A
 batch still running is left for the next run. At 48 hours after submit a batch

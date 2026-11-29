@@ -4,7 +4,8 @@ Ported from ss.fm's `orchestration/flows/chains.py` (NEU-2531). Each flow applie
 missed-run rule, waits while a flow it runs after is in flight (§4.6), builds its
 argument list from its row of the deployments table, and returns the state its
 command's exit maps to. No flow has retries and none takes a
-parameter (spec §4.3, §4.9).
+parameter (spec §4.3, §4.9). The batch wait's flow is not here but in
+`flows/batch_wait.py`, which this module imports to start it after the weekly submit.
 """
 
 from collections.abc import Callable
@@ -14,7 +15,7 @@ from prefect import flow
 from prefect.client.schemas.objects import FlowRun, State
 from prefect.context import FlowRunContext
 
-from flows import command
+from flows import batch_wait, command
 from flows.command import run_command, run_logger
 from flows.deployments import BY_FLOW, Deployment
 from flows.late import missed_run_state
@@ -28,7 +29,7 @@ def _current_flow_run() -> FlowRun | None:
 
 def argv_for(row: Deployment) -> list[str]:
     """The command a run of `row` starts: the job's own, behind the wrapper (spec §4.3)."""
-    return [command.WRAPPER, command.PYTHON, "-m", row.module]
+    return command.argv_for(row.module)
 
 
 def run_job(
@@ -37,12 +38,17 @@ def run_job(
     flow_run: FlowRun | None = None,
     now: datetime | None = None,
     runner: Callable[..., State] | None = None,
+    after_command: Callable[[], None] | None = None,
 ) -> State:
     """The body every job's flow shares.
 
     `flow_run` defaults to the current run and `runner` to `run_command`. The wait and
     the command are looked up when called, so a test can replace either. A missed run
     does not wait; the row's timeout covers the command, not the wait.
+
+    `after_command` is called once the command has ended, whatever its exit, after a
+    timeout and after a kill; never for a missed run, which ran no command. Its state
+    is not the run's: it must not raise.
     """
     if flow_run is None:
         flow_run = _current_flow_run()
@@ -51,12 +57,15 @@ def run_job(
         run_logger().warning("%s: missed run, %s", row.name, missed.message)
         return missed
     wait_for_upstream(row)
-    return (runner or run_command)(
+    state = (runner or run_command)(
         argv_for(row),
         job=row.job,
         timeout_seconds=row.timeout_seconds,
         deadman_env=row.deadman_env,
     )
+    if after_command is not None:
+        after_command()
+    return state
 
 
 @flow(name="tvbf-catalog-delta", retries=0)
@@ -91,5 +100,12 @@ def tvbf_push_events() -> State:
 
 @flow(name="tvbf-weekly-recommendations", retries=0)
 def tvbf_weekly_recommendations() -> State:
-    """The weekly recommendations pass (NEU-1109)."""
-    return run_job(BY_FLOW["tvbf-weekly-recommendations"])
+    """The weekly cohort's batch submit (NEU-2562), then the first batch wait (NEU-2564).
+
+    The batch wait starts whatever submit's exit: a submit that died can leave work
+    that is collect's. Looked up when called, so a test can replace it.
+    """
+    return run_job(
+        BY_FLOW["tvbf-weekly-recommendations"],
+        after_command=lambda: batch_wait.start_batch_wait(),
+    )

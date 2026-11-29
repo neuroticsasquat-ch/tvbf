@@ -63,3 +63,21 @@ def test_the_table_imports_only_the_standard_library() -> None:
 
     assert imported, "no imports found: the check read the wrong file"
     assert imported <= sys.stdlib_module_names, imported - sys.stdlib_module_names
+
+
+def test_the_batch_wait_row_is_the_daily_look_and_has_no_missed_run_tolerance() -> None:
+    row = BY_FLOW["tvbf-batch-wait"]
+
+    assert row.module == "tvbf.jobs.recommendations_collect"
+    assert (row.cron, row.timeout_seconds) == ("7 18 * * *", 36000)
+    assert row.deadman_env == "HEALTHCHECK_RECOMMENDATIONS_URL"
+    assert row.tolerance_minutes is None
+    assert row.runs_after == ()
+    assert row.entrypoint == "flows/batch_wait.py:tvbf_batch_wait"
+    # Off the app's 5-minute poll grid, so the look never shares a chain run's instant.
+    assert int(row.cron.split()[0]) % 5 != 0
+
+
+def test_outstanding_has_a_module_and_no_row() -> None:
+    assert deployments.OUTSTANDING_MODULE == "tvbf.jobs.recommendations_outstanding"
+    assert deployments.OUTSTANDING_MODULE not in {row.module for row in DEPLOYMENTS}

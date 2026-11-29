@@ -128,7 +128,7 @@ def test_registering_creates_exactly_its_rows_each_as_active_as_the_table_says(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
-    assert len(pool_twice.deployments) == len(ROWS) == 6
+    assert len(pool_twice.deployments) == len(ROWS) == 7
     assert {d.id for d in pool_twice.deployments} == {d.id for d in pool_twice.by_name.values()}
     for row in ROWS:
         deployment = pool_twice.by_name[row.name]
@@ -136,6 +136,17 @@ def test_registering_creates_exactly_its_rows_each_as_active_as_the_table_says(
         assert [s.schedule.cron for s in deployment.schedules] == [row.cron]  # type: ignore[union-attr]
         assert [s.schedule.timezone for s in deployment.schedules] == ["UTC"]  # type: ignore[union-attr]
         assert [s.active for s in deployment.schedules] == [row.active]
+
+
+def test_the_batch_wait_is_registered_on_its_own_file_with_the_daily_look(
+    pool_twice: TwoRegisters,
+) -> None:
+    deployment = pool_twice.by_name["tvbf-batch-wait/scheduled"]
+
+    assert deployment.entrypoint == "flows/batch_wait.py:tvbf_batch_wait"
+    assert deployment.work_pool_name == POOL
+    assert [s.schedule.cron for s in deployment.schedules] == ["7 18 * * *"]  # type: ignore[union-attr]
+    assert [s.active for s in deployment.schedules] == [True]
 
 
 def test_registering_twice_keeps_the_ids_and_one_schedule_each(
@@ -162,7 +173,7 @@ def test_each_deployment_runs_its_flow_from_the_project_directory(
     assert Path("/app/orchestration") == reg.SOURCE
     for row in ROWS:
         deployment = pool_twice.by_name[row.name]
-        assert deployment.entrypoint == f"flows/jobs.py:{row.flow.replace('-', '_')}"
+        assert deployment.entrypoint == row.entrypoint
         assert deployment.pull_steps == [
             {"prefect.deployments.steps.set_working_directory": {"directory": str(ORCHESTRATION)}}
         ]
