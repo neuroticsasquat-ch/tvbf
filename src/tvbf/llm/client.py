@@ -226,6 +226,54 @@ def _parse_object(text: str) -> dict[str, Any]:
     return parsed
 
 
+def _validation_summary(exc: ValidationError) -> str:
+    """Where and how an envelope failed validation, without what it held.
+
+    Pydantic's own message quotes each offending input value, and the input here
+    is a provider envelope that can hold the model's answer. An exception message
+    reaches the error tracker (NEU-2545), and since NEU-2560 this message can also
+    arrive as a value from a batch download, so it names locations and error
+    types only.
+    """
+    return "; ".join(
+        f"{'.'.join(str(part) for part in error['loc']) or '<root>'}: {error['type']}"
+        for error in exc.errors()
+    )
+
+
+def read_completion(body: object) -> LLMResponse:
+    """Read one chat-completions envelope into an `LLMResponse`.
+
+    The four steps every answer goes through, wherever it came from: the
+    `ChatCompletion` shape, the message content, the token counts and the JSON
+    object. `complete_json` hands it the raw bytes of a response; a batch result
+    line (`llm/batch.py`, NEU-2560) hands it the line's already-decoded `body`,
+    which is the same envelope. One function, so the batch path cannot grow a
+    second, laxer verdict on what an answer is.
+
+    Raises `LLMResponseInvalid` for anything that cannot be believed.
+    """
+    try:
+        if isinstance(body, bytes):
+            completion = ChatCompletion.model_validate_json(body)
+        else:
+            completion = ChatCompletion.model_validate(body)
+    except ValidationError as exc:
+        raise LLMResponseInvalid(
+            f"the provider's response envelope was not a chat completion: "
+            f"{_validation_summary(exc)}"
+        ) from None  # pydantic's own message quotes the input, and the tracker sends a cause
+
+    text = _message_content(completion)
+    usage = _usage_or_zero(completion)
+    return LLMResponse(
+        parsed=_parse_object(text),
+        text=text,
+        input_tokens=usage.prompt_tokens,
+        output_tokens=usage.completion_tokens,
+    )
+
+
 class OpenAICompatClient:
     """Async context manager over one provider's chat-completions endpoint.
 
@@ -347,18 +395,4 @@ class OpenAICompatClient:
         # Parsed outside the retry: a response that arrived and cannot be believed
         # is not worth asking for again — the same body comes back — which is why
         # `_classify` refuses to retry it and why this sits past the loop.
-        try:
-            completion = ChatCompletion.model_validate_json(response.content)
-        except ValidationError as exc:
-            raise LLMResponseInvalid(
-                f"the provider's response envelope was not a chat completion: {exc}"
-            ) from exc
-
-        text = _message_content(completion)
-        usage = _usage_or_zero(completion)
-        return LLMResponse(
-            parsed=_parse_object(text),
-            text=text,
-            input_tokens=usage.prompt_tokens,
-            output_tokens=usage.completion_tokens,
-        )
+        return read_completion(response.content)

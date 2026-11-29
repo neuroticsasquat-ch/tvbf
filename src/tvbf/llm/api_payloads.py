@@ -94,3 +94,87 @@ class ChatCompletion(_Upstream):
 
     choices: list[ChatChoice] = []
     usage: ChatUsage | None = None
+
+
+# --- The batch API (NEU-2560) ----------------------------------------------------
+#
+# Shapes for DeepInfra's OpenAI-compatible files and batches endpoints, as
+# `llm/batch.py` reads them. Narrow for the reason the chat shapes are: each
+# models only what the adapter reads. Measured against the production model by
+# `scripts/probe_deepinfra_batch.py` (NEU-2558) and DeepInfra's docs (read
+# 2026-11-28).
+#
+# The batch-level `usage` is deliberately not modelled. The probe saw it report
+# zero reasoning tokens while every line reported its own, so a line's counts are
+# the only ones to read and nothing may read the batch's.
+
+
+class FileObject(_Upstream):
+    """An uploaded file. The id is the one thing an upload answers that is read."""
+
+    id: str
+
+
+class BatchRequestCounts(_Upstream):
+    total: int = 0
+    completed: int = 0
+    failed: int = 0
+
+
+class BatchErrors(_Upstream):
+    """Why a batch's input failed validation. Codes only, through `ProviderError`:
+    a message here could quote a request line, which is a user's watch history."""
+
+    data: list[ProviderError] = []
+
+
+class Batch(_Upstream):
+    """One batch, as `create` and a read of its state return it.
+
+    `id` and `status` are required, so a 2xx body without them fails validation
+    and the adapter reports an unreadable answer rather than inventing a state.
+    The output and error file ids are `None` until the provider writes them.
+    """
+
+    id: str
+    status: str
+    input_file_id: str | None = None
+    output_file_id: str | None = None
+    error_file_id: str | None = None
+    request_counts: BatchRequestCounts | None = None
+    errors: BatchErrors | None = None
+
+
+class FileDeletion(_Upstream):
+    """The answer to a `DELETE` of a file. `deleted` defaults to false, so an
+    answer that does not say the file is gone is read as one that is not."""
+
+    id: str | None = None
+    deleted: bool = False
+
+
+class BatchLineResponse(_Upstream):
+    """A result line's `response`: the status the request got, and its body.
+
+    `body` is left untyped on purpose. On a 200 it is the chat-completions
+    envelope, and the shared read-back (`client.read_completion`) validates it as
+    `ChatCompletion` unchanged, so the batch path has no verdict of its own on
+    what an answer is. On a failure it may be an error envelope.
+    """
+
+    status_code: int | None = None
+    body: object = None
+
+
+class BatchLine(_Upstream):
+    """One line of a batch's output or error file.
+
+    `{"id", "custom_id", "response": {"status_code", "request_id", "endpoint",
+    "body"}, "error"}` by the probe. `custom_id` is required: the adapter checks
+    for it before validating, since a line it cannot attribute is skipped rather
+    than read.
+    """
+
+    custom_id: str
+    response: BatchLineResponse | None = None
+    error: ProviderError | None = None

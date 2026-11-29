@@ -241,6 +241,12 @@ A resolution failure is an outcome, not a defect: an unresolved title is either 
 That contrast is why this is **not** called matching: in this codebase matching means NEU-1043's `match_method`, a different problem with the opposite cost asymmetry.
 _Avoid_: matching, lookup
 
+**Batch**:
+One file of one-user requests handed to the model provider to answer within its window, at the batch price. It is the **provider's** object: it has an id, a status and files of its own, and those files hold taste payloads until they are deleted.
+
+A batch is not a **recommendation set** (what one user ends up with), not a run of the weekly pass, and not a **work list**. One user per request is the rule inside it, exactly as in a synchronous call: a batch changes when and at what price the model answers, never what it is asked.
+_Avoid_: job, bulk run, group call
+
 ### Notifications
 
 **Catalog event**:
