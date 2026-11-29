@@ -7,21 +7,28 @@ pass's synchronous call uses, then deletes the batch's input, output and error
 files at the provider and records when. A delete that fails is tried again on the
 next run. `recommendations/cohort.py` is the logic; this is the process around it.
 
-With nothing open and nothing to delete it makes no provider call and writes
-nothing, so running it again on a collected batch is a no-op. A batch still
-running is left for the next run. At 48 hours after submit a batch is given up:
-its requests that were not answered are left `unanswered` for the synchronous
-side (NEU-2563).
+Then it **rescues** (NEU-2563): one real-time call, through the pool the weekly
+pass uses, for every request a batch ended without answering or answered with
+something that cannot be believed. The rescue is driven by the requests' state,
+so any later run finishes one that stopped early; nothing schedules that run.
+
+With nothing open, nothing to delete and nothing rescuable it makes no provider
+call and writes nothing, so running it again on a collected batch is a no-op. A
+batch still running is left for the next run. At 48 hours after submit a batch
+is given up: its requests that were not answered are left `unanswered`, and
+rescued.
 
 Before the lock, each exiting 1: the revision check, then `RECOMMENDATION_MODEL`
-and `DEEPINFRA_API_KEY` both set. It holds the weekly pass's advisory lock for the
-run; a lock already held logs and exits 0.
+and `DEEPINFRA_API_KEY` both set, then `RECOMMENDATION_CONCURRENCY` within its
+cap. It holds the weekly pass's advisory lock for the run, rescue included; a
+lock already held logs and exits 0.
 
-**Exit codes** (spec §6.6): 1 when a failure left work undone (the batch's state
-or results could not be read before 48 hours, a delete failed, the provider
-answered that it no longer serves the model, a request's failure could not even
-be recorded so it stays `pending`, or the run crashed); 0 otherwise,
-whatever each request's state. It pings nothing: the deadman moves in NEU-2565.
+**Exit codes** (NEU-2562 §6.6, NEU-2563 S8): 1 when a failure left work undone
+(the batch's state or results could not be read before 48 hours, a delete
+failed, the provider answered that it no longer serves the model, a request's
+failure could not even be recorded so it stays `pending`, a request is still
+rescuable as the run ends, or the run crashed); 0 otherwise, whatever each
+request's state. It pings nothing: the deadman moves in NEU-2565.
 """
 
 import asyncio
@@ -34,7 +41,7 @@ from tvbf.config import Settings, get_settings
 from tvbf.jobs.scheduled import job_span, refuse_on_revision_mismatch
 from tvbf.jobs.weekly_recommendations import advisory_lock
 from tvbf.logging_config import configure_logging
-from tvbf.recommendations import cohort
+from tvbf.recommendations import cohort, synchronous
 from tvbf.telemetry import init_sentry, record_handled_exception
 
 log = logging.getLogger(__name__)
@@ -53,6 +60,11 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
     if not model or not settings.deepinfra_api_key:
         log.error("RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
         return 1
+    refusal = synchronous.concurrency_refusal(settings)
+    if refusal is not None:
+        # Before the lock, as the pass does: refused, never clamped.
+        log.error(refusal)
+        return 1
 
     try:
         async with advisory_lock() as held:
@@ -60,7 +72,7 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
                 log.info("another recommendations job holds the lock; nothing to do")
                 return 0
             result = await cohort.collect(
-                make_client=make_client or cohort.client_factory(settings)
+                make_client=make_client or cohort.client_factory(settings), settings=settings
             )
     except Exception as exc:
         log.exception("recommendations collect crashed")

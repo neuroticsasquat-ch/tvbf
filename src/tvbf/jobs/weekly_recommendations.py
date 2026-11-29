@@ -124,6 +124,10 @@ default 5 with 10 overflow, so 10 turns is 12 connections of 15; past it a turn
 would wait for a connection while holding a model call's worth of time. Raising
 the cap means raising the pool first.
 
+The pool, the call and its retry, `CONSECUTIVE_FAILURE_LIMIT`, `MAX_CONCURRENCY`
+and `concurrency_refusal` live in `recommendations/synchronous.py` since
+NEU-2563, shared with collect's rescue; the last three stay importable from here.
+
 The shared DeepInfra budget (NEU-1099) still paces every request: at
 `DEEPINFRA_RATE_LIMIT_REQUESTS` = 5/s against calls that take tens of seconds,
 it binds nothing at this bound, and it is what keeps a larger one from becoming
@@ -164,16 +168,8 @@ from tvbf.jobs.scheduled import (
     report_down,
 )
 from tvbf.llm.client import OpenAICompatClient
-from tvbf.llm.registry import DEEPINFRA
-from tvbf.llm.types import (
-    LLMError,
-    LLMModelNotFound,
-    LLMResponseInvalid,
-    Prompt,
-    UnsupportedPromptError,
-)
 from tvbf.logging_config import configure_logging
-from tvbf.recommendations import answer
+from tvbf.recommendations import answer, synchronous
 from tvbf.recommendations.payload import (
     GENERATION_FLOOR,
     INTERESTED_CAP,
@@ -182,7 +178,12 @@ from tvbf.recommendations.payload import (
     TastePayload,
     build_payload,
 )
-from tvbf.recommendations.prompt import RECOMMENDATION_COUNT, build_prompt
+from tvbf.recommendations.prompt import RECOMMENDATION_COUNT
+from tvbf.recommendations.synchronous import (
+    CONSECUTIVE_FAILURE_LIMIT as CONSECUTIVE_FAILURE_LIMIT,
+)
+from tvbf.recommendations.synchronous import MAX_CONCURRENCY as MAX_CONCURRENCY
+from tvbf.recommendations.synchronous import concurrency_refusal as concurrency_refusal
 from tvbf.telemetry import init_sentry, record_handled_exception
 
 log = logging.getLogger(__name__)
@@ -206,49 +207,12 @@ advisory locks share one keyspace per database, so a second job wanting one pick
 a different constant here rather than reusing this one.
 """
 
-CONSECUTIVE_FAILURE_LIMIT = 3
-"""How many turns may finish `failed` in a row before the pass gives up on the rest.
-
-"In a row" is completion order, not start order, since NEU-2546 overlapped the
-turns: it is what the pass has *heard* that says the provider is down, and
-three answers in a row saying so is the signal whichever user they were for.
-Only a turn the model answered — `succeeded` or `no_matches` — breaks the run. A
-user skipped as unchanged or below the floor never reached the provider, so it
-says nothing about whether the provider is up; with turns overlapping, those
-fast turns would otherwise finish between two failures and reset the count.
-
-Hardcoded rather than a setting, and that is the decision: a setting implies a
-tuning need that has not materialized, and every setting is a thing to get
-wrong. Same shape as `INGEST_CONSECUTIVE_FAILURE_THRESHOLD`, one level smaller
-because the unit here is a user rather than a show.
-"""
-
-MAX_CONCURRENCY = 10
-"""The most users' turns `RECOMMENDATION_CONCURRENCY` may run at once.
-
-Set by the connection pool, not by the provider: 10 turns, the lock and the
-limiter are 12 of the engine's 15 (see the module docstring). A setting above it
-refuses to start rather than being clamped, because a clamp would run a pass at a
-bound nobody configured and say so only in a log line.
-"""
-
 TOLERATED_FAILURE_FRACTION = Fraction(1, 5)
 """Up to this share of the users a pass called for may fail and it still exits 0.
 
 A fraction rather than a float so "exactly a fifth" is exactly a fifth: 3 of 15
 is tolerated and 4 of 15 is not, with no rounding deciding the edge.
 """
-
-
-def concurrency_refusal(settings: Settings) -> str | None:
-    """Why `RECOMMENDATION_CONCURRENCY` cannot be run, or `None` when it can."""
-    bound = settings.recommendation_concurrency
-    if 1 <= bound <= MAX_CONCURRENCY:
-        return None
-    return (
-        f"RECOMMENDATION_CONCURRENCY is {bound}; it must be between 1 and the cap "
-        f"of {MAX_CONCURRENCY}"
-    )
 
 
 def estimate_tokens(canonical_json: str) -> int:
@@ -354,103 +318,6 @@ async def advisory_lock() -> AsyncIterator[bool]:
                 await conn.execute(select(func.pg_advisory_unlock(ADVISORY_LOCK_KEY)))
 
 
-def _client(settings: Settings, model: str) -> OpenAICompatClient:
-    """The provider client this pass calls, on the shared DeepInfra budget.
-
-    Constructed once for the whole pass rather than per user, and shared by
-    every turn in flight: one `httpx` connection pool and one limiter across the
-    run is what keeps overlapping turns on one budget.
-    """
-    return OpenAICompatClient(
-        provider=DEEPINFRA,
-        api_key=settings.deepinfra_api_key,
-        model=model,
-        rate_calls=settings.deepinfra_rate_limit_requests,
-        rate_window=settings.deepinfra_rate_limit_window_seconds,
-    )
-
-
-async def _ask(
-    client: OpenAICompatClient, db: AsyncSession, payload: TastePayload
-) -> answer.Attempt:
-    """One user's call **and the reading of its answer**, retried at most once.
-
-    Two failures share the one retry, because they are the same complaint —
-    "a response arrived and could not be believed" — reached at different depths:
-
-    `LLMResponseInvalid`, a body that did not decode, decoded to something that
-    is not an object, or decoded to an object that is not the §7 output contract.
-    Malformed model JSON is frequently a one-off and a second call costs a
-    fraction of a cent.
-
-    **Most of the titles resolving to nothing**, which is that same verdict one
-    layer later still — and the reason resolution happens inside an attempt
-    rather than after it. `parse_suggestions` already reaches the client's
-    verdict for a body missing `recommendations`, and NEU-1109 put the parse
-    inside the retried block so the identical failure was not retried-or-not
-    depending on which layer noticed it. A response whose titles carry prose is
-    the third such layer, and the argument is unchanged.
-
-    **Two calls is the ceiling, whichever verdict spent the second one.** The
-    retried attempt is not judged again — a third call would be this job walking
-    its own backoff curve on a provider that has already answered twice.
-
-    The two differ in **what a bad second answer costs**, and deliberately:
-
-    - A second unbelievable *body* raises, and the user is recorded `failed`.
-      That is NEU-1109's contract and there is nothing to keep.
-    - A second answer that resolves no better is **discarded, and the first is
-      kept**. Here there *is* something to keep: 5 rows beat a `failed` set, and
-      a provider failure on the second call must not cost a user the answer the
-      first one already produced. So the better of the two is stored and this
-      path can only improve on the status quo.
-
-    `LLMRequestFailed` is deliberately **not** retried on the first attempt: the
-    client has already walked its backoff curve, so a failure that reaches here
-    has survived it and asking again immediately buys the same failure while
-    spending this user's turn on it (`llm/types`).
-    """
-    prompt = build_prompt(payload.json)
-    try:
-        first = await _attempt(client, db, prompt, payload)
-    except LLMResponseInvalid as exc:
-        log.warning("the model's answer could not be believed (%s); asking once more", exc)
-        record_handled_exception(exc)
-        return await _attempt(client, db, prompt, payload)
-
-    if first.believable:
-        return first
-
-    log.warning("%s; asking once more", first.complaint)
-    try:
-        second = await _attempt(client, db, prompt, payload)
-    except LLMError as exc:
-        # Every `LLMError`, not just the invalid ones: the first answer is
-        # already usable, so nothing the second call does may take it away.
-        log.warning("the second answer did not arrive (%s); keeping the first", exc)
-        record_handled_exception(exc)
-        return first
-    if len(second.rows) > len(first.rows):
-        return second
-    log.info(
-        "the second answer resolved no better (%d rows against %d); keeping the first",
-        len(second.rows),
-        len(first.rows),
-    )
-    return first
-
-
-async def _attempt(
-    client: OpenAICompatClient,
-    db: AsyncSession,
-    prompt: Prompt,
-    payload: TastePayload,
-) -> answer.Attempt:
-    """One call, read through `answer.read_response`: §7's parser, then resolution."""
-    response = await client.complete_json(prompt)
-    return await answer.read_response(db, response, excluded_show_ids=payload.excluded_show_ids)
-
-
 async def _generate_for_user(
     db: AsyncSession,
     *,
@@ -461,8 +328,8 @@ async def _generate_for_user(
     """One user's whole turn, from compiling their payload to writing their set.
 
     The gate and the write are `recommendations/answer.py`'s, shared with the
-    batch's submit and collect (NEU-2562); what is this pass's own is the call
-    and its one retry, `_ask`.
+    batch's submit and collect (NEU-2562); the call and its one retry are
+    `synchronous.ask`, which only this pass uses (NEU-2563).
 
     Raises whatever the call or the database raised; `run_pass` is what isolates
     a failure to this user. Nothing here commits — the caller does, so that a set
@@ -480,7 +347,7 @@ async def _generate_for_user(
         user_id,
         estimate_tokens(payload.json),
     )
-    attempt = await _ask(client, db, payload)
+    attempt = await synchronous.ask(client, db, payload)
     written = await answer.write_answer(
         db,
         user_id=user_id,
@@ -500,9 +367,10 @@ async def run_pass(settings: Settings, *, user_id: UUID | None = None) -> PassRe
     and what `POST /admin/recommendations` (NEU-1110) passes through; the
     schedule always calls it with nothing.
 
-    Up to `RECOMMENDATION_CONCURRENCY` turns run at once (NEU-2546). One task per
-    user, each waiting on the semaphore, so they start in the work list's order,
-    oldest account first, as the sequential loop did.
+    Up to `RECOMMENDATION_CONCURRENCY` turns run at once (NEU-2546), through
+    `synchronous.run_pool`, the pool collect's rescue shares (NEU-2563). They
+    start in the work list's order, oldest account first, as the sequential loop
+    did.
 
     The advisory lock is **not** taken here. `run_pass_if_free` wraps this and is
     what both triggers call, so a caller that already holds the lock — a test
@@ -521,13 +389,6 @@ async def run_pass(settings: Settings, *, user_id: UUID | None = None) -> PassRe
         user_ids = [user_id] if user_id is not None else await user_repo.list_ids(db)
 
     result = PassResult()
-    consecutive_failures = 0
-    # Set by a turn that is about to end the pass by raising. The task group
-    # cancels every other turn once it hears, but only after the raising turn has
-    # left the semaphore and woken a waiter — which would start a turn the pass
-    # has already decided not to run.
-    ending = False
-    gate = asyncio.Semaphore(bound)
     log.info(
         "weekly recommendations pass over %d user(s), model %s, %d at a time",
         len(user_ids),
@@ -535,89 +396,36 @@ async def run_pass(settings: Settings, *, user_id: UUID | None = None) -> PassRe
         bound,
     )
 
-    async def turn(client: OpenAICompatClient, candidate: UUID) -> None:
-        """One user's turn, isolated: anything but the two pass-ending errors is theirs."""
-        nonlocal consecutive_failures, ending
-        async with gate:
-            if result.aborted or ending:
-                # The pass gave up, or is ending, while this turn waited for a
-                # slot. Turns already past this line finish; this one never
-                # starts.
-                return
-            try:
-                async with SessionLocal() as db:
-                    outcome = await _generate_for_user(
-                        db, client=client, user_id=candidate, model=model
-                    )
-                    await db.commit()
-            except UnsupportedPromptError:
-                # Not a call outcome and not this user's fault: the instruction
-                # itself is unusable, so every remaining user would fail the same
-                # way. Raising beats writing `CONSECUTIVE_FAILURE_LIMIT` rows
-                # blaming users for a programming error.
-                ending = True
-                raise
-            except LLMModelNotFound as exc:
-                # The same argument one layer out (NEU-2542): the provider has
-                # withdrawn the model, so the next user gets the same 404. Left
-                # to the handler below, this wrote three `failed` rows a run and
-                # a deadman message that only counted them. Raised, the task
-                # group cancels every other turn, and `run()` reports it once,
-                # by name, on both channels.
-                #
-                # **A new exception, not the one that arrived.** `run()` hands
-                # whatever leaves here to the error tracker, which records the
-                # local variables of every frame in the traceback. The original's
-                # traceback runs through this user's turn, so it carries their
-                # payload and the request body built from it: a watch history,
-                # copied into the tracker. This one starts here, and `from None`
-                # keeps the tracker from walking back to the original.
-                ending = True
-                raise LLMModelNotFound(str(exc)) from None
-            except Exception as exc:
-                # Deliberately every exception, not only `LLMError`. Per-user
-                # isolation is about the *user*, not about which layer failed:
-                # a `SQLAlchemyError` while resolving one account must not cost
-                # the other four their week (§10.1). `CancelledError` is not an
-                # `Exception`, so a turn the task group cancels writes nothing.
-                log.exception("user %s failed: %s", candidate, exc)
-                record_handled_exception(exc)
-                # Counted before the `failed` set is written, not after: the
-                # write awaits, and a turn waiting for a slot must see the pass
-                # has given up before it starts rather than after.
-                result.failed += 1
-                consecutive_failures += 1
-                if consecutive_failures >= CONSECUTIVE_FAILURE_LIMIT and not result.aborted:
-                    log.error(
-                        "%d users failed in a row; abandoning the rest of the pass",
-                        consecutive_failures,
-                    )
-                    result.aborted = True
-                try:
-                    await answer.record_failure(candidate, model)
-                except Exception as record_exc:
-                    log.exception("could not record the failed set for user %s", candidate)
-                    record_handled_exception(record_exc)
-                return
-            result.record(outcome)
-            if outcome.status in (SET_STATUS_SUCCEEDED, SET_STATUS_NO_MATCHES):
-                # The model answered, so the provider is up: see
-                # `CONSECUTIVE_FAILURE_LIMIT` for why a skip does not count.
-                consecutive_failures = 0
+    async with synchronous.client(settings, model) as client:
 
-    async with _client(settings, model) as client:
-        try:
-            async with asyncio.TaskGroup() as group:
-                for candidate in user_ids:
-                    group.create_task(turn(client, candidate))
-        except BaseExceptionGroup as raised:
-            # Only the two pass-ending errors leave a turn, and the group has
-            # already cancelled every other turn by the time it gets here. Two
-            # turns in flight can both hear the 404 before that, so the group may
-            # hold one each; they say the same thing and the first is enough.
-            # Unwrapped so callers see the error itself, as they did before the
-            # turns overlapped — `run()`'s message and the tests name it.
-            raise raised.exceptions[0] from None
+        async def turn(candidate: UUID) -> UserOutcome:
+            async with SessionLocal() as db:
+                outcome = await _generate_for_user(
+                    db, client=client, user_id=candidate, model=model
+                )
+                await db.commit()
+            return outcome
+
+        def finished(outcome: UserOutcome) -> bool:
+            result.record(outcome)
+            return outcome.status in (SET_STATUS_SUCCEEDED, SET_STATUS_NO_MATCHES)
+
+        async def record_failure(candidate: UUID) -> None:
+            await answer.record_failure(candidate, model)
+
+        # The pool's `failed` and `aborted` are this pass's. A turn that raised
+        # reaches `record_failure`, never `finished`, so `record` never sees a
+        # `failed` status.
+        pooled = await synchronous.run_pool(
+            user_ids,
+            bound=bound,
+            user_of=lambda candidate: candidate,
+            turn=turn,
+            finished=finished,
+            record_failure=record_failure,
+        )
+    result.failed = pooled.failed
+    result.aborted = pooled.aborted
 
     log.info(
         "pass finished: %d generated, %d skipped as unchanged, %d below the floor, "

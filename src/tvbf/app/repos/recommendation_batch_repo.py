@@ -10,7 +10,13 @@ model and in a migration too, deliberately loud, following
 
 "Has files to delete" is defined once, in `_HAS_FILES_TO_DELETE`, because
 collect's delete step and `outstanding`'s count have to agree on it exactly:
-`outstanding` is true precisely when a collect run would have work.
+`outstanding` is true precisely when a collect run has work **on a batch**: one
+to read, or files to delete.
+
+"Rescuable" is defined once too, in `_IS_RESCUABLE` (NEU-2563 §3): a request
+collect's rescue still owes one real-time call. Rescuable requests are work
+collect does when it runs, and **not** a reason to run it, so `outstanding` does
+not count them (NEU-2563 §6.1).
 """
 
 from collections.abc import Sequence
@@ -25,6 +31,7 @@ from tvbf.app.models import (
     RecommendationBatch,
     RecommendationBatchRequest,
     User,
+    UserRecommendation,
     UserRecommendationSet,
 )
 
@@ -44,6 +51,8 @@ SUPERSEDED = "superseded"
 REQUEST_FAILED = "failed"
 UNANSWERED = "unanswered"
 UNBELIEVABLE = "unbelievable"
+RESCUED = "rescued"
+"""NEU-2563: a rescue dealt with the request; `set_id` names the set that stands for it."""
 
 REQUEST_STATES: tuple[str, ...] = (
     PENDING,
@@ -52,10 +61,21 @@ REQUEST_STATES: tuple[str, ...] = (
     REQUEST_FAILED,
     UNANSWERED,
     UNBELIEVABLE,
+    RESCUED,
 )
 
 LEFT_FOR_THE_SYNCHRONOUS_SIDE: tuple[str, ...] = (UNANSWERED, UNBELIEVABLE)
 """The two states NEU-2563's rescue acts on. Their rows keep `compiled_payload`."""
+
+_IS_RESCUABLE: ColumnElement[bool] = and_(
+    RecommendationBatchRequest.state.in_(LEFT_FOR_THE_SYNCHRONOUS_SIDE),
+    RecommendationBatchRequest.compiled_payload.is_not(None),
+)
+"""Rescuable: left for the synchronous side and still holding its payload (S7).
+
+The payload is the marker only; a rescue compiles afresh (S1). The next submit
+clears it, which is exactly when the request stops being rescuable.
+"""
 
 _HAS_FILES_TO_DELETE: ColumnElement[bool] = and_(
     RecommendationBatch.status.in_((COLLECTED, FAILED)),
@@ -110,8 +130,7 @@ async def clear_left_over_payloads(db: AsyncSession, *, except_batch_id: UUID) -
         update(RecommendationBatchRequest)
         .where(
             RecommendationBatchRequest.batch_id != except_batch_id,
-            RecommendationBatchRequest.state.in_(LEFT_FOR_THE_SYNCHRONOUS_SIDE),
-            RecommendationBatchRequest.compiled_payload.is_not(None),
+            _IS_RESCUABLE,
         )
         .values(compiled_payload=None)
     )
@@ -142,6 +161,31 @@ async def pending_request_ids(db: AsyncSession, *, batch_id: UUID) -> list[UUID]
         .scalars()
         .all()
     )
+
+
+async def rescuable_requests(db: AsyncSession) -> list[tuple[UUID, UUID]]:
+    """Every rescuable request, of any batch, as `(request id, user id)`, oldest account first."""
+    rows = await db.execute(
+        select(RecommendationBatchRequest.id, RecommendationBatchRequest.user_id)
+        .join(User, User.id == RecommendationBatchRequest.user_id)
+        .where(_IS_RESCUABLE)
+        .order_by(User.created_at, User.id)
+    )
+    return [(request_id, user_id) for request_id, user_id in rows.tuples()]
+
+
+async def count_rescuable(db: AsyncSession) -> int:
+    """How many requests are still rescuable: collect's exit code reads it (S8)."""
+    return (
+        await db.execute(
+            select(func.count()).select_from(RecommendationBatchRequest).where(_IS_RESCUABLE)
+        )
+    ).scalar_one()
+
+
+def is_rescuable(request: RecommendationBatchRequest) -> bool:
+    """`_IS_RESCUABLE` for a row already loaded, as a rescue turn re-reads it."""
+    return request.state in LEFT_FOR_THE_SYNCHRONOUS_SIDE and request.compiled_payload is not None
 
 
 async def give_up_pending(db: AsyncSession, *, batch_id: UUID) -> int:
@@ -180,6 +224,17 @@ async def has_succeeded_set_since(db: AsyncSession, *, user_id: UUID, since: dat
             .limit(1)
         )
     ).scalar_one_or_none() is not None
+
+
+async def recommendation_count(db: AsyncSession, *, set_id: UUID) -> int:
+    """How many rows a set holds: the stored first answer a retry must beat (§5.2)."""
+    return (
+        await db.execute(
+            select(func.count())
+            .select_from(UserRecommendation)
+            .where(UserRecommendation.set_id == set_id)
+        )
+    ).scalar_one()
 
 
 async def with_files_to_delete(db: AsyncSession) -> list[RecommendationBatch]:

@@ -451,6 +451,11 @@ stderr. Exit 0.
 directions are tested: when it is false, a collect run makes no provider call and
 changes nothing; after a submit it is true, and after a full collect it is false.
 
+> **2026-11-29, NEU-2563:** narrowed. `outstanding` is true exactly when a collect
+> run has work **on a batch**: one to read, or files to delete. Requests left
+> rescuable are work collect does when it runs, not a reason to run it, and are
+> not counted. See `docs/specs/NEU-2563-run-the-synchronous-side-through-the-bounded-pool.md` §6.1.
+
 A `submitting` row counts as open. During a live submit that is true for seconds,
 and a collect started then finds the lock held and exits 0. After a dead submit it
 is what gets a collect run to clean it.

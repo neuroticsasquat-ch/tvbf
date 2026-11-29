@@ -9,7 +9,8 @@ section numbers below are its own.
 - **Collect** reads a finished batch and writes each answer through
   `answer.read_response` and `answer.write_answer`, the functions the
   synchronous pass calls. Then it deletes the provider's input, output and error
-  files, and records when.
+  files, and records when. Then it **rescues** (NEU-2563): one real-time call,
+  through the pool the pass uses, for every request the batch did not settle.
 - **`read_outstanding`** says whether collect has work, and when to look next.
 
 **The advisory lock is the callers'**: the two job modules hold the weekly pass's
@@ -18,7 +19,26 @@ batch is out (§8). So a waiting batch never blocks a deploy.
 
 **The seam is the batch client.** Submit and collect take a factory that builds
 one for a model, so tests pass a fake with the five operations and no test
-reaches the provider (§9). `client_factory` builds the real one.
+reaches the provider (§9). `client_factory` builds the real one. The rescue's
+chat client is `synchronous.client`, which tests reach at the wire with `respx`.
+
+## The rescue (NEU-2563)
+
+`docs/specs/NEU-2563-run-the-synchronous-side-through-the-bounded-pool.md` is its
+design, and the S-numbers below are its decisions.
+
+- **Rescuable** is `unanswered` or `unbelievable` with the payload still kept
+  (S7). Step 4 is driven by that state, not by which batch this run read, so any
+  later collect run finishes a rescue that stopped early (S4). Nothing schedules
+  that run, and `outstanding` does not count rescuable requests.
+- **It compiles afresh**, with today's model and `PROMPT_VERSION` (S1). The
+  stored payload is the marker, never what is sent.
+- **One call a request** (S2): the batch request was the first of the two a user
+  may cost. With nothing stored, the answer is not judged for believability;
+  with a stored first answer, the better of the two is kept (§5.2) and a retry
+  whose call fails keeps the first, uncounted (S9).
+- **The files are deleted first** (S3).
+- **Collect exits 1 while any request is still rescuable** (S8).
 
 **What this module logs at INFO or above** (NEU-2545): statuses, provider error
 codes, batch and file ids, counts, user ids. Never a payload, a request line, a
@@ -47,12 +67,14 @@ from tvbf.app.models import (
     SET_STATUS_INSUFFICIENT_HISTORY,
     RecommendationBatch,
     RecommendationBatchRequest,
+    UserRecommendationSet,
 )
 from tvbf.app.repos import recommendation_batch_repo as batches
 from tvbf.app.repos import recommendation_repo, user_repo
 from tvbf.config import Settings
 from tvbf.db import SessionLocal
 from tvbf.llm.batch import BATCH_FILE_EXPIRY_SECONDS, OpenAICompatBatchClient
+from tvbf.llm.client import OpenAICompatClient
 from tvbf.llm.registry import DEEPINFRA
 from tvbf.llm.types import (
     BatchRequest,
@@ -62,8 +84,8 @@ from tvbf.llm.types import (
     LLMResponse,
     LLMResponseInvalid,
 )
-from tvbf.recommendations import answer, exclusion
-from tvbf.recommendations.payload import PROMPT_VERSION, TastePayload
+from tvbf.recommendations import answer, exclusion, synchronous
+from tvbf.recommendations.payload import PROMPT_VERSION, TastePayload, build_payload
 from tvbf.recommendations.prompt import build_prompt
 from tvbf.telemetry import record_handled_exception
 
@@ -390,21 +412,38 @@ class CollectResult:
     left_pending: bool = False
     """A request whose reading and whose `failed` set both raised: tried again next run."""
     states: Counter[str] = field(default_factory=Counter)
+    """The read batch's requests by state, from the table after the rescue."""
+    rescue_called: int = 0
+    """Rescue turns that made, or tried to make, a call (NEU-2563 §6.3)."""
+    rescue_failed: int = 0
+    """Rescue turns that ended with a `failed` set, or tried to (§5.4)."""
+    rescue_aborted: bool = False
+    """Three rescue failures in a row stopped the rescue."""
+    left_rescuable: int = 0
+    """Requests still rescuable as collect ends: any makes the exit code 1 (S8)."""
 
     @property
     def ok(self) -> bool:
-        """False when a failure left work undone (§6.6)."""
+        """False when a failure left work undone (§6.6), or a request is still rescuable (S8)."""
         return not (
-            self.read_failed or self.delete_failed or self.model_not_found or self.left_pending
+            self.read_failed
+            or self.delete_failed
+            or self.model_not_found
+            or self.left_pending
+            or self.left_rescuable
         )
 
 
-async def collect(*, make_client: ClientFactory) -> CollectResult:
-    """Read a finished batch, write its sets, delete its files (§6). The caller holds the lock.
+async def collect(*, make_client: ClientFactory, settings: Settings) -> CollectResult:
+    """Read a finished batch, write its sets, delete its files, then rescue. The caller locks.
 
-    With nothing open and nothing to delete, this makes no provider call and
-    writes nothing, which is what makes a second run on a collected batch a no-op.
+    With nothing open, nothing to delete and nothing rescuable, this makes no
+    provider call and writes nothing, which is what makes a second run on a
+    collected batch a no-op.
     """
+    model = settings.recommendation_model
+    if not model:
+        raise ValueError("RECOMMENDATION_MODEL is not set — there is no model to rescue with")
     result = CollectResult()
     result.cleaned_dead, dead_delete_failed = await _clean_dead_submit(make_client)
 
@@ -413,18 +452,39 @@ async def collect(*, make_client: ClientFactory) -> CollectResult:
     if open_batch is not None:
         await _collect_batch(open_batch, make_client, result)
 
+    # S3: the files leave the provider's disk before any rescue call.
     files_failed = await _delete_files(make_client)
     result.delete_failed = dead_delete_failed or files_failed
 
+    withdrawn: str | None = None
+    if result.model_not_found and open_batch is not None:
+        withdrawn = open_batch.model
+    if withdrawn == model:
+        # S10: every rescue call would hear the same 404.
+        log.warning("the batch's model %r is withdrawn; nothing is rescued this run", model)
+    else:
+        try:
+            await _rescue(settings, model, result)
+        except LLMModelNotFound:
+            # Already a new exception, raised by the pool; reported below, once.
+            result.model_not_found = True
+            withdrawn = model
+
+    async with SessionLocal() as db:
+        result.left_rescuable = await batches.count_rescuable(db)
+        if open_batch is not None and (result.collected or result.states):
+            result.states = Counter(await batches.count_states(db, batch_id=open_batch.id))
+
     if result.model_not_found:
-        # Reported once, as the pass reports it (NEU-2542), with a new exception:
-        # none of the line's own frames reach the error tracker.
+        # Reported once, as the pass reports it (NEU-2542), whichever side heard
+        # it, with a new exception: none of a line's or a turn's frames reach
+        # the error tracker.
         report = LLMModelNotFound(
-            f"the provider no longer serves the batch's model {open_batch.model!r}"
-            if open_batch is not None
-            else "the provider no longer serves the batch's model"
+            f"the provider no longer serves the model {withdrawn!r}"
+            if withdrawn is not None
+            else "the provider no longer serves the model"
         )
-        log.error("%s; its requests are left unanswered", report)
+        log.error("%s; its requests are left for a later collect", report)
         record_handled_exception(report)
     return result
 
@@ -621,8 +681,8 @@ async def _settle(
         request.state = batches.ANSWERED
         request.compiled_payload = None
     else:
-        # B4: written and marked; the one retry is NEU-2563's, which writes a
-        # newer set only if it has more rows.
+        # B4: written and marked; the one retry is the rescue's (§5.2), which
+        # writes a newer set only if it has more rows.
         log.warning("batch %s, user %s: %s", batch.id, request.user_id, attempt.complaint)
         request.state = batches.UNBELIEVABLE
     return len(attempt.unresolved)
@@ -651,6 +711,221 @@ async def _record_failed_request(request_id: UUID, batch: RecommendationBatch) -
         await db.commit()
 
 
+# --- The rescue (NEU-2563 §5) ------------------------------------------------
+
+_NO_CALL = "no_call"
+"""A turn that settled its request without a call: superseded, or below the floor."""
+
+_ANSWERED = "answered"
+"""A turn in which the model answered and the answer parsed: resets three-in-a-row."""
+
+_KEPT = "kept"
+"""S9: a retry whose call failed. The stored answer stands; neither a failure nor an answer."""
+
+_SKIPPED = "skipped"
+"""A row gone with its account, or no longer rescuable, by the time its turn came."""
+
+
+async def _rescue(settings: Settings, model: str, result: CollectResult) -> None:
+    """Step 4: one real-time call, through the pool, for every rescuable request.
+
+    Raises the pool's two ending errors: a new `LLMModelNotFound`, and
+    `UnsupportedPromptError`. With nothing rescuable it builds no chat client.
+    """
+    async with SessionLocal() as db:
+        work = await batches.rescuable_requests(db)
+    if not work:
+        return
+    refusal = synchronous.concurrency_refusal(settings)
+    if refusal is not None:
+        raise ValueError(refusal)
+    bound = settings.recommendation_concurrency
+    called: set[UUID] = set()
+    settled: Counter[str] = Counter()
+    log.info("rescuing %d request(s) with model %s, %d at a time", len(work), model, bound)
+
+    async with synchronous.client(settings, model) as chat:
+
+        async def turn(item: tuple[UUID, UUID]) -> str:
+            request_id, _ = item
+            async with SessionLocal() as db:
+                request = await db.get(RecommendationBatchRequest, request_id)
+                if request is None or not batches.is_rescuable(request):
+                    return _SKIPPED
+                if request.set_id is None:
+                    outcome = await _rescue_unstored(db, chat, request, model, called)
+                else:
+                    outcome = await _retry_stored(db, chat, request, model, called)
+                state = request.state
+                request.compiled_payload = None
+                await db.commit()
+            settled[state] += 1
+            return outcome
+
+        async def record_failure(item: tuple[UUID, UUID]) -> None:
+            called.add(item[0])
+            if await _record_failed_rescue(item[0], model):
+                settled[batches.REQUEST_FAILED] += 1
+
+        # Passed in rather than returned, so the counts survive a pool that
+        # ends by raising a withdrawn model (NEU-2565 reads them).
+        pooled = synchronous.PoolResult()
+        try:
+            await synchronous.run_pool(
+                work,
+                bound=bound,
+                user_of=lambda item: item[1],
+                turn=turn,
+                finished=lambda outcome: outcome == _ANSWERED,
+                record_failure=record_failure,
+                result=pooled,
+            )
+        finally:
+            result.rescue_failed = pooled.failed
+            result.rescue_aborted = pooled.aborted
+            result.rescue_called = len(called)
+            async with SessionLocal() as db:
+                left = await batches.count_rescuable(db)
+            log.info(
+                "rescue: %d rescuable, %d called, %d rescued, %d superseded, %d failed, %d left%s",
+                len(work),
+                len(called),
+                settled[batches.RESCUED],
+                settled[batches.SUPERSEDED],
+                settled[batches.REQUEST_FAILED],
+                left,
+                " (aborted)" if result.rescue_aborted else "",
+            )
+
+
+async def _rescue_unstored(
+    db: AsyncSession,
+    chat: OpenAICompatClient,
+    request: RecommendationBatchRequest,
+    model: str,
+    called: set[UUID],
+) -> str:
+    """§5.1: no stored first answer. The gate, then the one call, believed or not.
+
+    A call or a reading that raises leaves here, and the pool records the
+    failure (§5.4).
+    """
+    payload, verdict = await answer.gate(db, user_id=request.user_id, model=model)
+    if verdict == answer.UNCHANGED:
+        # A synchronous run already gave this user a set for these exact bytes.
+        request.state = batches.SUPERSEDED
+        return _NO_CALL
+    if verdict is not None:
+        # Below the floor since submit: `gate` wrote the set; `set_id` stays NULL.
+        request.state = batches.RESCUED
+        return _NO_CALL
+    called.add(request.id)
+    attempt = await synchronous.attempt(chat, db, build_prompt(payload.json), payload)
+    written = await answer.write_answer(
+        db,
+        user_id=request.user_id,
+        attempt=attempt,
+        payload_hash=payload.hash,
+        compiled_payload=json.loads(payload.json),
+        prompt_version=PROMPT_VERSION,
+        model=model,
+    )
+    request.state = batches.RESCUED
+    request.set_id = written.id
+    return _ANSWERED
+
+
+async def _retry_stored(
+    db: AsyncSession,
+    chat: OpenAICompatClient,
+    request: RecommendationBatchRequest,
+    model: str,
+    called: set[UUID],
+) -> str:
+    """§5.2: a stored first answer that could not be believed. The better of the two stands.
+
+    Not through `answer.gate`: the stored answer may be the user's current set,
+    written with this payload's hash, so the gate would call the one user this
+    retry exists for unchanged.
+    """
+    assert request.set_id is not None
+    stored = await db.get_one(UserRecommendationSet, request.set_id)
+    if await batches.has_succeeded_set_since(
+        db, user_id=request.user_id, since=stored.generated_at
+    ):
+        request.state = batches.SUPERSEDED
+        return _NO_CALL
+    payload = await build_payload(db, user_id=request.user_id, model=model)
+    request.state = batches.RESCUED
+    if not payload.meets_floor:
+        return _NO_CALL
+    called.add(request.id)
+    try:
+        attempt = await synchronous.attempt(chat, db, build_prompt(payload.json), payload)
+    except LLMModelNotFound:
+        # The one signal the rescue gets that the model is gone: it ends the
+        # rescue, unlike the pass's `ask`, which swallows it on a second call.
+        raise
+    except LLMError as exc:
+        # S9: the stored answer stands, and this is not counted as a failure.
+        log.warning(
+            "user %s: the retry did not produce a usable answer (%s); keeping the stored one",
+            request.user_id,
+            _describe(exc),
+        )
+        record_handled_exception(exc)
+        return _KEPT
+    stored_rows = await batches.recommendation_count(db, set_id=stored.id)
+    if len(attempt.rows) > stored_rows:
+        written = await answer.write_answer(
+            db,
+            user_id=request.user_id,
+            attempt=attempt,
+            payload_hash=payload.hash,
+            compiled_payload=json.loads(payload.json),
+            prompt_version=PROMPT_VERSION,
+            model=model,
+        )
+        request.set_id = written.id
+    else:
+        log.info(
+            "user %s: the retry resolved no better (%d rows against %d); keeping the stored one",
+            request.user_id,
+            len(attempt.rows),
+            stored_rows,
+        )
+    return _ANSWERED
+
+
+async def _record_failed_rescue(request_id: UUID, model: str) -> bool:
+    """§5.4: a `failed` set and the `failed` state, in one transaction. True if written.
+
+    The payload is compiled again, as `answer.record_failure` does, because the
+    failure may have happened while compiling it. Written here rather than
+    through `record_failure` so the set and the request's state share one
+    transaction.
+    """
+    async with SessionLocal() as db:
+        request = await db.get(RecommendationBatchRequest, request_id)
+        if request is None or not batches.is_rescuable(request):
+            return False
+        payload = await build_payload(db, user_id=request.user_id, model=model)
+        written = await recommendation_repo.write_set(
+            db,
+            user_id=request.user_id,
+            status=SET_STATUS_FAILED,
+            payload_hash=payload.hash,
+            prompt_version=PROMPT_VERSION,
+            model=model,
+            compiled_payload=json.loads(payload.json),
+        )
+        request.state = batches.REQUEST_FAILED
+        request.set_id = written.id
+        request.compiled_payload = None
+        await db.commit()
+    return True
+
+
 # --- Outstanding (§7) ---------------------------------------------------------
 
 
@@ -664,7 +939,11 @@ class Outstanding:
 
     @property
     def outstanding(self) -> bool:
-        """True exactly when a collect run would have work."""
+        """True exactly when a collect run has work on a batch: one to read, or files to delete.
+
+        Rescuable requests are work collect does when it runs, not a reason to
+        run it (NEU-2563 §6.1), so they are not counted here.
+        """
         return self.open_batches + self.undeleted_batches > 0
 
     def line(self) -> str:
