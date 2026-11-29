@@ -7,9 +7,10 @@ a call into one file, creates the provider batch, and records it. It calls no
 chat model and takes seconds. `recommendations/cohort.py` is the logic; this is
 the process around it.
 
-**Nothing schedules it yet.** The weekly row of `orchestration/flows/deployments.py`
-still runs the synchronous pass until NEU-2564, and a batch submitted by hand is
-collected only by `python -m tvbf.jobs.recommendations_collect` by hand.
+**The weekly row runs it** (`tvbf-weekly-recommendations` in
+`orchestration/flows/deployments.py`, NEU-2564), and the flow starts a batch wait
+once it ends, whatever its exit. A submit run by hand outside Prefect starts none:
+the next daily look, or *Run* on `tvbf-batch-wait`, picks its batch up.
 
 Before the lock, each exiting 1: the revision check, then `RECOMMENDATION_MODEL`
 and `DEEPINFRA_API_KEY` both set. Then it holds the weekly pass's advisory lock

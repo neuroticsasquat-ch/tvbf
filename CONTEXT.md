@@ -304,7 +304,7 @@ _Avoid_: resurrected, renewed (TMDB's vocabulary has no such status; the event i
 ### Scheduled jobs
 
 **Scheduled job**:
-One of the six commands that run on a clock: the catalog delta, the airdate reconcile, the trending snapshot, the two delivery tasks and the weekly recommendations pass. Each is `python -m tvbf.jobs.<module>`, and its exit code is its result. A Prefect deployment starts it (ADR-0016); before its cutover a Coolify scheduled task did.
+One of the six commands that run on a clock: the catalog delta, the airdate reconcile, the trending snapshot, the two delivery tasks and the weekly recommendations job. Each is `python -m tvbf.jobs.<module>`, and its exit code is its result. A Prefect deployment starts it (ADR-0016); before its cutover a Coolify scheduled task did. Since NEU-2564 the weekly job's command is the batch submit, not the synchronous pass, and collect is started by the **batch wait**, not by a clock of its own.
 _Avoid_: cron, task (a *delivery task* is a kind of job; a Coolify task is what used to start one), pipeline
 
 **Deadman**:
@@ -321,10 +321,20 @@ _Avoid_: schedule config, crontab
 
 **Wait**:
 What a flow does before its command when its row names flows it runs after: it holds while a run of any of them is pending, running or late, for at most 45 minutes, and then runs whatever happened upstream. It sees only runs Prefect started.
-_Avoid_: dependency, chain (nothing starts anything else), lock
+_Avoid_: dependency, chain (nothing starts anything else), lock, batch wait (a different thing, below)
+
+**Batch wait**:
+The runs that watch a **batch** between its submit and its collect. Each run asks the app whether collect has work on a batch; if it has, the run starts collect, and if work is still left afterwards it schedules the next run at the time the app names. Nothing runs while no batch is outstanding. The weekly submit's end starts the first run, and the **daily look** is behind it.
+
+A batch wait is not the **wait**: that one holds a job's command for the jobs it runs after, and starts nothing. A batch wait holds no lock and no worker process between its runs.
+_Avoid_: the wait (unqualified, it means the other one), poller, watcher, loop
+
+**Daily look**:
+The one run of the **batch wait** the scheduler starts each day, whatever is outstanding. It restarts a batch wait that stopped and picks up a batch submitted by hand. With nothing outstanding it ends at once.
+_Avoid_: daily poll, sweep, heartbeat
 
 **Missed run**:
-A run the scheduler created that starts more than 30 minutes after its scheduled time. It does nothing and pings nothing, so the job's deadman fires. A run started by hand is never missed.
+A run the scheduler created that starts more than 30 minutes after its scheduled time. It does nothing and pings nothing, so the job's deadman fires. A run started by hand is never missed. The **batch wait** is exempt, its **daily look** included: a late poll is still wanted.
 _Avoid_: late run (a late run is one still waiting to be picked up), skipped run
 
 **Deploy gate**:

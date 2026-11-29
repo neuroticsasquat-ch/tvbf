@@ -10,7 +10,8 @@ One JSON object on stdout and nothing else there; logs go to stderr:
 submitting or open, or a closed one whose provider files are not all deleted.
 `next_poll_at` is the next point of the poll grid (`cohort.next_poll`), or null.
 The line holds counts and a time, never a user, batch or file id. This is what
-NEU-2564's wait reads, because a flow never reads the app's tables.
+the batch wait (`orchestration/flows/batch_wait.py`, NEU-2564) reads, because a
+flow never reads the app's tables.
 
 **Read-only**: it takes no lock, makes no provider call, writes nothing, and
 needs no `DEEPINFRA_API_KEY`. It runs the revision check first. A non-zero exit

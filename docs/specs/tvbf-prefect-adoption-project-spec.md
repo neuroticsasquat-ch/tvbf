@@ -283,6 +283,13 @@ library. Pool `tvbf-jobs`, deployment name `scheduled`, cron in UTC.
 - Tests assert: every active row has a timeout; every *Runs after* name is a flow in the
   table; the *Runs after* graph has no cycle; every flow name starts with `tvbf-`.
 
+**Amended 2026-11-28 (NEU-2564, `docs/specs/NEU-2564-wait-on-a-batch-from-a-prefect-flow.md`
+§4):** the weekly row's module is `tvbf.jobs.recommendations_submit`, with a 3600 s timeout;
+its name, cron and *Runs after* are unchanged. A seventh row, `tvbf-batch-wait`, runs
+`tvbf.jobs.recommendations_collect` from `flows/batch_wait.py`, cron `7 18 * * *` (the daily
+look), 36000 s, `HEALTHCHECK_RECOMMENDATIONS_URL`, no *Runs after*, and `tolerance_minutes`
+None. It is the one row that is not a job's own schedule.
+
 ### 4.6 The wait
 
 New here: ss.fm has no order between chains to hold. `flows/wait.py`, called by a flow
@@ -534,6 +541,10 @@ provider's files.
 poll, with a daily look as the safety net. Nothing polls when no batch is open. It is exempt
 from the missed-run rule. Its shape starts from ss.fm's merged batch wait (its spec §4.12,
 NEU-2520).
+
+*Built 2026-11-28 as NEU-2564* (`docs/specs/NEU-2564-wait-on-a-batch-from-a-prefect-flow.md`):
+the flow `tvbf-batch-wait`, the daily look at 18:07 UTC, and the weekly flow starting the
+first run once its submit command ends. That ticket also points the weekly row at submit.
 
 **6. The deadman and the privacy policy.** The monitor moves to collect. The policy
 (`frontend/src/pages/PrivacyPage.tsx`, *Third-Party Data Sources*) says requests rest on the

@@ -25,7 +25,7 @@ from prefect.client.schemas.objects import State, StateType
 from prefect.logging.handlers import APILogWorker
 
 from flows import command
-from flows.command import ping_down, run_command
+from flows.command import argv_for, ping_down, run_command, run_command_capturing
 
 DEADMAN = "TEST_DEADMAN_PING_URL"
 URL = "https://kuma.example/api/push/token"
@@ -284,3 +284,78 @@ def test_a_ping_that_cannot_reach_kuma_does_not_raise(monkeypatch: pytest.Monkey
 
     ping_down(URL, "down")
     ping_down("not a url at all ://", "down")
+
+
+def _capture(
+    code: str,
+    pinger: command.Pinger,
+    *,
+    timeout_seconds: float = 30,
+    grace_seconds: float = command.TERM_GRACE_SECONDS,
+) -> tuple[State, str]:
+    return run_command_capturing(
+        [command.WRAPPER, command.PYTHON, "-c", code],
+        job="recommendations_outstanding",
+        timeout_seconds=timeout_seconds,
+        deadman_env=DEADMAN,
+        grace_seconds=grace_seconds,
+        pinger=pinger,
+        environ=ENVIRON,
+    )
+
+
+@pytest.mark.parametrize(("code", "state_type"), [(0, StateType.COMPLETED), (1, StateType.FAILED)])
+def test_capturing_returns_the_stdout_and_the_same_state(
+    code: int, state_type: StateType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pinger = FakePinger()
+
+    state, output = _capture(
+        f"print('a log line'); print('{{}}'); raise SystemExit({code})", pinger
+    )
+
+    assert state.type == state_type
+    assert output == "a log line\n{}\n"
+    # Copied to the flow's own stdout, so it still reaches the container's log.
+    assert capsys.readouterr().out == output
+    assert pinger.pings == []
+
+
+def test_capturing_a_command_past_its_timeout_keeps_what_it_wrote() -> None:
+    pinger = FakePinger()
+    code = "import time\nprint('before', flush=True)\ntime.sleep(60)\n"
+
+    state, output = _capture(code, pinger, timeout_seconds=1, grace_seconds=0.5)
+
+    assert (state.type, state.name) == (StateType.FAILED, "Timed out")
+    assert output == "before\n"
+    assert pinger.pings == [
+        (URL, "recommendations_outstanding: killed by the flow's timeout after 1 s")
+    ]
+
+
+def test_capturing_a_command_that_dies_by_a_signal_pings_down() -> None:
+    pinger = FakePinger()
+
+    state, output = _capture(_DIE_BY_SIGKILL, pinger)
+
+    assert (state.type, state.name) == (StateType.FAILED, "Killed")
+    assert output == ""
+    assert pinger.pings == [(URL, "recommendations_outstanding: died by signal 9")]
+
+
+@pytest.mark.parametrize("argv", [["/bin/sh", "-c", "true"], [command.PYTHON, "-m", "x"], []])
+def test_capturing_runs_only_the_wrapped_app_interpreter(argv: list[str]) -> None:
+    with pytest.raises(ValueError, match="runs only"):
+        run_command_capturing(
+            argv, job="recommendations_outstanding", timeout_seconds=1, deadman_env=DEADMAN
+        )
+
+
+def test_argv_for_puts_the_module_behind_the_wrapper() -> None:
+    assert argv_for("tvbf.jobs.catalog_update") == [
+        command.WRAPPER,
+        command.PYTHON,
+        "-m",
+        "tvbf.jobs.catalog_update",
+    ]

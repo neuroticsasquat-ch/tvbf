@@ -9,6 +9,8 @@ stopped with the flow's own process. Then the flow pings the job's deadman down 
 The flow never imports `tvbf`: it meets the job at an argument list and an exit code
 (spec §4.1). The command's stdout and stderr are inherited, so they reach the
 container's log and SigNoz, never Prefect's database: the weekly pass logs per user.
+The one exception is `outstanding`, whose stdout `run_command_capturing` reads for the
+batch wait's answer (NEU-2564) and then copies to the flow process's own stdout.
 """
 
 import contextlib
@@ -16,6 +18,7 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 
@@ -107,6 +110,15 @@ def _ping(pinger: Pinger, url: str, message: str) -> None:
         pinger(url, message)
 
 
+def argv_for(module: str) -> list[str]:
+    """The argument list that runs the app's `module`, behind the wrapper (spec §4.3).
+
+    The one place a command's argument list is built: the jobs' flows and the batch
+    wait both use it, and `batch_wait.py` cannot import `jobs.py`, which imports it.
+    """
+    return [WRAPPER, PYTHON, "-m", module]
+
+
 def run_command(
     argv: Sequence[str],
     *,
@@ -125,6 +137,67 @@ def run_command(
     session of its own, so the flow can stop it and everything it started as one
     process group. `deadman_env` names the variable holding the job's deadman URL.
     """
+    state, _ = _run(
+        argv,
+        job=job,
+        timeout_seconds=timeout_seconds,
+        deadman_env=deadman_env,
+        grace_seconds=grace_seconds,
+        stop_grace_seconds=stop_grace_seconds,
+        pinger=pinger,
+        environ=environ,
+        capture=False,
+    )
+    return state
+
+
+def run_command_capturing(
+    argv: Sequence[str],
+    *,
+    job: str,
+    timeout_seconds: float,
+    deadman_env: str,
+    grace_seconds: float = TERM_GRACE_SECONDS,
+    stop_grace_seconds: float = STOP_GRACE_SECONDS,
+    pinger: Pinger = ping_down,
+    environ: Mapping[str, str] = os.environ,
+) -> tuple[State, str]:
+    """`run_command`, returning the command's stdout as well as its state.
+
+    For `outstanding` only (NEU-2564 §3.2): its answer is the one command output a
+    flow reads. The output is copied to the flow process's own stdout once the
+    command ends, so it still reaches the container's log, and never to Prefect's.
+    Stderr is inherited, as `run_command`'s is.
+    """
+    state, output = _run(
+        argv,
+        job=job,
+        timeout_seconds=timeout_seconds,
+        deadman_env=deadman_env,
+        grace_seconds=grace_seconds,
+        stop_grace_seconds=stop_grace_seconds,
+        pinger=pinger,
+        environ=environ,
+        capture=True,
+    )
+    sys.stdout.write(output)
+    sys.stdout.flush()
+    return state, output
+
+
+def _run(
+    argv: Sequence[str],
+    *,
+    job: str,
+    timeout_seconds: float,
+    deadman_env: str,
+    grace_seconds: float,
+    stop_grace_seconds: float,
+    pinger: Pinger,
+    environ: Mapping[str, str],
+    capture: bool,
+) -> tuple[State, str]:
+    """Run the command: its state, and its stdout when `capture` (else "")."""
     if list(argv[:2]) != [WRAPPER, PYTHON]:
         raise ValueError(f"a flow runs only {WRAPPER} {PYTHON}, not {list(argv[:2])}")
     logger = run_logger()
@@ -132,10 +205,18 @@ def run_command(
     logger.info("Running %s", list(argv))
     started = time.monotonic()
     proc = subprocess.Popen(
-        list(argv), cwd=WORKING_DIRECTORY, env=dict(environ), start_new_session=True
+        list(argv),
+        cwd=WORKING_DIRECTORY,
+        env=dict(environ),
+        start_new_session=True,
+        stdout=subprocess.PIPE if capture else None,
     )
+    output: bytes | None = None
     try:
-        code = proc.wait(timeout=timeout_seconds)
+        # communicate() reads the pipe as the command writes, so a command that writes
+        # more than a pipe holds cannot block on it. Without a pipe it is a plain wait.
+        output, _ = proc.communicate(timeout=timeout_seconds)
+        code: int | None = proc.returncode
     except subprocess.TimeoutExpired:
         code = None
     except BaseException:
@@ -151,15 +232,22 @@ def run_command(
         raise
     if code is None:
         _stop_group(proc, grace_seconds)
+        if capture:
+            # What it wrote before it was stopped, for the container's log.
+            output, _ = proc.communicate()
         message = f"{job}: killed by the flow's timeout after {timeout_seconds:g} s"
         logger.error(message)
         _ping(pinger, url, message)
-        return Failed(name="Timed out", message=message)
+        return Failed(name="Timed out", message=message), _text(output)
     elapsed = round(time.monotonic() - started)
     logger.info("%s exited %s after %s s", job, code, elapsed)
     if code < 0:
         message = f"{job}: died by signal {-code}"
         logger.error(message)
         _ping(pinger, url, message)
-        return Failed(name="Killed", message=message)
-    return state_for_exit(code)
+        return Failed(name="Killed", message=message), _text(output)
+    return state_for_exit(code), _text(output)
+
+
+def _text(output: bytes | None) -> str:
+    return (output or b"").decode("utf-8", errors="replace")
