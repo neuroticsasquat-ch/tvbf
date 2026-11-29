@@ -440,6 +440,29 @@ tasks:
         {{.EXEC}} python -m tvbf.jobs.weekly_recommendations
         {{.CLI_ARGS}}
 
+  recommend:submit:
+    desc: "Send this week's recommendation cohort as one batch (NEU-2562)"
+    # Nothing schedules it until NEU-2564: a batch submitted by hand is collected
+    # only by `task recommend:collect` by hand. Holds the weekly pass's advisory
+    # lock while it runs, never while the batch is out.
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.recommendations_submit"
+
+  recommend:collect:
+    desc: 'Collect the open recommendation batch and delete its provider files (NEU-2562)'
+    # A no-op when nothing is open and nothing is left to delete; a batch still
+    # running is left for the next run.
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.recommendations_collect"
+
+  recommend:outstanding:
+    desc: 'Print one JSON line saying whether collect has work and when to look next (NEU-2562)'
+    # `silent` because the line is the process stdout, as `recommend:dry-run`'s
+    # payload is. Read-only: no lock, no provider call, no write.
+    silent: true
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.recommendations_outstanding"
+
   recommend:trigger:
     desc: 'POST /admin/recommendations — run the pass now, optionally one user (task recommend:trigger [-- <user-uuid>])'
     # The HTTP trigger (NEU-1110) rather than the CLI one above: same pass, same

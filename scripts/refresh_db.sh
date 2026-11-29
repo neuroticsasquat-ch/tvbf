@@ -360,6 +360,18 @@ BEGIN
   END IF;
 END
 $$;
+-- The weekly batch's two tables (NEU-2562). A request row's `compiled_payload`
+-- is a watch history, the copy `user_recommendation_set` holds one table over,
+-- and a batch row restored locally would name a production batch and its
+-- provider files, which a local collect would then try to read and delete.
+-- Guarded for the reason the block above is.
+DO $$
+BEGIN
+  IF to_regclass('app.recommendation_batch') IS NOT NULL THEN
+    TRUNCATE app.recommendation_batch_request, app.recommendation_batch;
+  END IF;
+END
+$$;
 SQL
 
   # ON_ERROR_STOP above catches a statement that raised. It cannot catch a CASE

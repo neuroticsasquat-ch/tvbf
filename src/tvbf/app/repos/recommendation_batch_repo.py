@@ -1,0 +1,214 @@
+"""The weekly batch's two tables (NEU-2562, spec §4).
+Repo: pure DB I/O, no business logic, no commits.
+
+`app.recommendation_batch` is one submitted cohort; `app.recommendation_batch_request`
+is one user's request inside it. This module owns both checked vocabularies:
+`ck_recommendation_batch_status` and `ck_recommendation_batch_request_state`
+mirror the tuples below, and a value added here widens the constraint in the
+model and in a migration too, deliberately loud, following
+`connection_request_log_repo`.
+
+"Has files to delete" is defined once, in `_HAS_FILES_TO_DELETE`, because
+collect's delete step and `outstanding`'s count have to agree on it exactly:
+`outstanding` is true precisely when a collect run would have work.
+"""
+
+from collections.abc import Sequence
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tvbf.app.models import (
+    SET_STATUS_SUCCEEDED,
+    RecommendationBatch,
+    RecommendationBatchRequest,
+    User,
+    UserRecommendationSet,
+)
+
+SUBMITTING = "submitting"
+OPEN = "open"
+COLLECTED = "collected"
+FAILED = "failed"
+
+BATCH_STATUSES: tuple[str, ...] = (SUBMITTING, OPEN, COLLECTED, FAILED)
+
+OPEN_STATUSES: tuple[str, ...] = (SUBMITTING, OPEN)
+"""The statuses `uq_recommendation_batch_one_open` admits one row of."""
+
+PENDING = "pending"
+ANSWERED = "answered"
+SUPERSEDED = "superseded"
+REQUEST_FAILED = "failed"
+UNANSWERED = "unanswered"
+UNBELIEVABLE = "unbelievable"
+
+REQUEST_STATES: tuple[str, ...] = (
+    PENDING,
+    ANSWERED,
+    SUPERSEDED,
+    REQUEST_FAILED,
+    UNANSWERED,
+    UNBELIEVABLE,
+)
+
+LEFT_FOR_THE_SYNCHRONOUS_SIDE: tuple[str, ...] = (UNANSWERED, UNBELIEVABLE)
+"""The two states NEU-2563's rescue acts on. Their rows keep `compiled_payload`."""
+
+_HAS_FILES_TO_DELETE: ColumnElement[bool] = and_(
+    RecommendationBatch.status.in_((COLLECTED, FAILED)),
+    RecommendationBatch.input_file_id.is_not(None),
+    RecommendationBatch.files_deleted_at.is_(None),
+)
+
+
+async def find_with_status(db: AsyncSession, status: str) -> RecommendationBatch | None:
+    """The one batch in `status`, for an open status; at most one exists."""
+    return (
+        await db.execute(select(RecommendationBatch).where(RecommendationBatch.status == status))
+    ).scalar_one_or_none()
+
+
+async def record_batch(
+    db: AsyncSession,
+    *,
+    model: str,
+    prompt_version: str,
+    requests: Sequence[RecommendationBatchRequest],
+) -> RecommendationBatch:
+    """Insert a `submitting` batch and its `pending` requests. Flushed; caller commits.
+
+    The request rows come in built, with their ids set, because each id is the
+    `custom_id` the caller is about to write into the file.
+    """
+    batch = RecommendationBatch(
+        status=SUBMITTING,
+        model=model,
+        prompt_version=prompt_version,
+        request_count=len(requests),
+    )
+    db.add(batch)
+    await db.flush()
+    for request in requests:
+        request.batch_id = batch.id
+        request.state = PENDING
+    db.add_all(requests)
+    await db.flush()
+    await db.refresh(batch)
+    return batch
+
+
+async def clear_left_over_payloads(db: AsyncSession, *, except_batch_id: UUID) -> int:
+    """Clear the payload of every earlier batch's request left for the synchronous side.
+
+    Spec §4.2's backstop for B3: it holds whether or not NEU-2563 has settled
+    those rows, because the walk the new batch came from covered their users.
+    """
+    result = await db.execute(
+        update(RecommendationBatchRequest)
+        .where(
+            RecommendationBatchRequest.batch_id != except_batch_id,
+            RecommendationBatchRequest.state.in_(LEFT_FOR_THE_SYNCHRONOUS_SIDE),
+            RecommendationBatchRequest.compiled_payload.is_not(None),
+        )
+        .values(compiled_payload=None)
+    )
+    return result.rowcount  # type: ignore[attr-defined]
+
+
+async def delete_requests(db: AsyncSession, *, batch_id: UUID) -> None:
+    """Delete every request of a batch that never reached the model."""
+    await db.execute(
+        delete(RecommendationBatchRequest).where(RecommendationBatchRequest.batch_id == batch_id)
+    )
+
+
+async def pending_request_ids(db: AsyncSession, *, batch_id: UUID) -> list[UUID]:
+    """The batch's `pending` requests, oldest account first."""
+    return list(
+        (
+            await db.execute(
+                select(RecommendationBatchRequest.id)
+                .join(User, User.id == RecommendationBatchRequest.user_id)
+                .where(
+                    RecommendationBatchRequest.batch_id == batch_id,
+                    RecommendationBatchRequest.state == PENDING,
+                )
+                .order_by(User.created_at, User.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def give_up_pending(db: AsyncSession, *, batch_id: UUID) -> int:
+    """Mark every `pending` request of a batch `unanswered`. Payloads are kept."""
+    result = await db.execute(
+        update(RecommendationBatchRequest)
+        .where(
+            RecommendationBatchRequest.batch_id == batch_id,
+            RecommendationBatchRequest.state == PENDING,
+        )
+        .values(state=UNANSWERED, read_at=func.now())
+    )
+    return result.rowcount  # type: ignore[attr-defined]
+
+
+async def count_states(db: AsyncSession, *, batch_id: UUID) -> dict[str, int]:
+    """How many of the batch's requests are in each state."""
+    rows = await db.execute(
+        select(RecommendationBatchRequest.state, func.count())
+        .where(RecommendationBatchRequest.batch_id == batch_id)
+        .group_by(RecommendationBatchRequest.state)
+    )
+    return {state: count for state, count in rows.tuples()}
+
+
+async def has_succeeded_set_since(db: AsyncSession, *, user_id: UUID, since: datetime) -> bool:
+    """Whether the user got a succeeded set after `since`: B10's `superseded` test."""
+    return (
+        await db.execute(
+            select(UserRecommendationSet.id)
+            .where(
+                UserRecommendationSet.user_id == user_id,
+                UserRecommendationSet.status == SET_STATUS_SUCCEEDED,
+                UserRecommendationSet.generated_at > since,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
+
+
+async def with_files_to_delete(db: AsyncSession) -> list[RecommendationBatch]:
+    """Every closed batch whose provider files have not all been deleted, oldest first."""
+    return list(
+        (
+            await db.execute(
+                select(RecommendationBatch)
+                .where(_HAS_FILES_TO_DELETE)
+                .order_by(RecommendationBatch.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def outstanding(db: AsyncSession) -> tuple[int, datetime | None, int]:
+    """What `outstanding` reports: open batches, the open one's `created_at`, undeleted rows."""
+    open_count, open_created_at = (
+        await db.execute(
+            select(func.count(), func.min(RecommendationBatch.created_at)).where(
+                RecommendationBatch.status.in_(OPEN_STATUSES)
+            )
+        )
+    ).one()
+    undeleted = (
+        await db.execute(
+            select(func.count()).select_from(RecommendationBatch).where(_HAS_FILES_TO_DELETE)
+        )
+    ).scalar_one()
+    return open_count, open_created_at, undeleted

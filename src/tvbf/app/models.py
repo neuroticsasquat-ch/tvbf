@@ -1031,3 +1031,143 @@ class PushDelivery(Base):
         ForeignKey("catalog.ingest_run.id", ondelete="SET NULL", name="fk_push_delivery_run"),
         nullable=True,
     )
+
+
+class RecommendationBatch(Base):
+    """One weekly cohort sent to the model as one provider batch (NEU-2562, spec §4.1).
+
+    **Why a row at all**, rather than the batch's state living only at the
+    provider: a lost batch id would leave users' requests on the provider's disk
+    with nothing to delete them. Every file id is recorded the moment the call
+    that made it returns, so the delete in collect always knows what to remove.
+
+    `model` and `prompt_version` are what every request in the file was built
+    with, and collect writes each set with them, not with what the code holds on
+    the day it runs. `request_count` survives the request rows, which can go (an
+    account deletion, a failed submit).
+
+    The four statuses, `recommendation_batch_repo`'s vocabulary:
+    `submitting` (recorded, not yet created at the provider: seconds, inside a
+    submit that holds the lock), `open` (created and not yet collected),
+    `collected` (every request read; files may still await a delete) and
+    `failed` (the submit produced no batch).
+
+    **At most one row is open**, and `uq_recommendation_batch_one_open` is what
+    makes that a property of the table rather than of the code that checks
+    first: a unique index on a constant, over the open statuses only.
+    """
+
+    __tablename__ = "recommendation_batch"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_recommendation_batch"),
+        # Written out rather than built from `recommendation_batch_repo`'s tuple,
+        # which imports this module. The migration holds a third copy; edit all
+        # three together
+        # (`tests/unit/recommendations/test_cohort_poll_grid.py` holds the first two to each
+        # other).
+        CheckConstraint(
+            "status IN ('submitting', 'open', 'collected', 'failed')",
+            name="ck_recommendation_batch_status",
+        ),
+        Index(
+            "uq_recommendation_batch_one_open",
+            text("(true)"),
+            unique=True,
+            postgresql_where=text("status IN ('submitting', 'open')"),
+        ),
+        {"schema": "app"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), server_default=text("gen_random_uuid()"))
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt_version: Mapped[str] = mapped_column(Text, nullable=False)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider_batch_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    output_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The provider's raw status as last read. For a person; nothing branches on it.
+    provider_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The clock for the poll grid, the 48-hour give-up and `superseded`.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    files_deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class RecommendationBatchRequest(Base):
+    """One user's request inside a `RecommendationBatch` (NEU-2562, spec §4.2).
+
+    **There is no set while a request is out.** A `pending` set status was
+    rejected: it would break "superseded, never mutated" and add a status every
+    reader must ignore. So this row is what says a user's request is
+    outstanding, and collect writes the set, through the path the synchronous
+    pass uses, once the answer is read.
+
+    `id` is the request's `custom_id` in the uploaded file: a random UUID, so the
+    provider never holds a user id (B12).
+
+    `compiled_payload` is the payload that was sent, as a set stores it, and is
+    **cleared in the transaction that settles the request** (B3), so the table
+    keeps no permanent second copy of every watch history. It is JSONB, so it
+    does not hold the canonical bytes the hash was taken over: a retry recompiles
+    or re-serialises through `payload.to_canonical_json`'s rules rather than
+    `json.dumps`-ing this column.
+
+    The six states are `recommendation_batch_repo`'s vocabulary and NEU-2563's
+    contract: `pending`, then one of `answered`, `superseded`, `failed` (all
+    settled) or `unanswered`, `unbelievable` (left for the synchronous side,
+    payload kept).
+
+    Both FKs into `app` cascade from their parent, so account deletion removes a
+    user's requests; `set_id` is SET NULL, since a set is only ever deleted with
+    its user, who takes this row with them anyway.
+    """
+
+    __tablename__ = "recommendation_batch_request"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_recommendation_batch_request"),
+        CheckConstraint(
+            "state IN ('pending', 'answered', 'superseded', 'failed', 'unanswered', "
+            "'unbelievable')",
+            name="ck_recommendation_batch_request_state",
+        ),
+        UniqueConstraint("batch_id", "user_id", name="uq_recommendation_batch_request_batch_user"),
+        # For the cascade from `app.user`: the unique index leads on `batch_id`.
+        Index("ix_recommendation_batch_request_user_id", "user_id"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), server_default=text("gen_random_uuid()"))
+    batch_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "app.recommendation_batch.id",
+            ondelete="CASCADE",
+            name="fk_recommendation_batch_request_batch",
+        ),
+        nullable=False,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("app.user.id", ondelete="CASCADE", name="fk_recommendation_batch_request_user"),
+        nullable=False,
+    )
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    compiled_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    set_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "app.user_recommendation_set.id",
+            ondelete="SET NULL",
+            name="fk_recommendation_batch_request_set",
+        ),
+        nullable=True,
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -247,6 +247,12 @@ One file of one-user requests handed to the model provider to answer within its 
 A batch is not a **recommendation set** (what one user ends up with), not a run of the weekly pass, and not a **work list**. One user per request is the rule inside it, exactly as in a synchronous call: a batch changes when and at what price the model answers, never what it is asked.
 _Avoid_: job, bulk run, group call
 
+**Cohort**:
+The users one submit sends to the model: everyone the regeneration gate and the generation floor let through that week. A user who is unchanged, or below the floor, is not in it. A cohort travels as one **batch**, one request per user.
+
+A cohort is **finished** when every one of its requests is settled: answered by the batch, or dealt with by the synchronous side. It is not the pass's **work list**, which is every user: the cohort is the part of it that is **due** and above the floor.
+_Avoid_: batch (the provider's object), run, group
+
 ### Notifications
 
 **Catalog event**:
