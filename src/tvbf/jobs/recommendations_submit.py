@@ -20,17 +20,45 @@ already held logs and exits 0, as the pass does.
 **Exit codes:** 1 when the submit failed (its requests are dropped and the batch
 row marked `failed`, so the hash gate sends those users next time) or a delete of
 a provider file failed; 0 otherwise, including "a batch is already open" and
-"nobody needs a call". It pings nothing: the deadman moves in NEU-2565.
+"nobody needs a call".
+
+## The deadman (NEU-2565)
+
+`HEALTHCHECK_RECOMMENDATIONS_URL` answers one question: did this week's sets get
+written. **Collect pings it up**, when it finishes the cohort, so a submit that
+creates a batch is **silent**: an up ping here would be green while no user had a
+new set, and would stay green if collect never ran.
+
+- **Down when no batch could be created**: the revision check refused, the
+  provider is not configured, the submit failed, or the run crashed. Nothing will
+  be collected, so nothing else would say so.
+- **Up when nobody needs a call** and nobody's payload failed to compile: the
+  cohort is empty, so it is finished here, and no collect will ever finish it.
+  Down instead when payloads failed and nobody was sent, the pass's rule with
+  every user it called for failed.
+- **Nothing** when a batch is created or is already open (its collect speaks for
+  it), or when the lock is held (as the pass).
+- **A failed delete changes no ping.** The exit code and the error tracker carry
+  it, and the next collect tries the delete again.
 """
 
 import asyncio
 import logging
 import sys
+import time
 
 import sentry_sdk
 
 from tvbf.config import Settings, get_settings
-from tvbf.jobs.scheduled import job_span, refuse_on_revision_mismatch
+from tvbf.jobs.scheduled import (
+    elapsed_ms,
+    failure_message,
+    job_span,
+    ping_down,
+    ping_up,
+    refuse_on_revision_mismatch,
+    report_down,
+)
 from tvbf.jobs.weekly_recommendations import advisory_lock
 from tvbf.logging_config import configure_logging
 from tvbf.recommendations import cohort
@@ -41,16 +69,20 @@ log = logging.getLogger(__name__)
 
 async def run(settings: Settings, make_client: cohort.ClientFactory | None = None) -> int:
     """The whole job. Returns the exit code. `make_client` is the tests' seam."""
+    healthcheck = settings.healthcheck_recommendations_url
+    started = time.monotonic()
     try:
-        if await refuse_on_revision_mismatch(None):
+        if await refuse_on_revision_mismatch(healthcheck):
             return 1
     except Exception as exc:
         log.exception("recommendations submit: the revision check crashed")
         record_handled_exception(exc)
+        await report_down(healthcheck, failure_message(exc), exc=exc)
         return 1
     model = settings.recommendation_model
     if not model or not settings.deepinfra_api_key:
         log.error("RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
+        await ping_down(healthcheck, "RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
         return 1
 
     try:
@@ -64,7 +96,21 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
     except Exception as exc:
         log.exception("recommendations submit crashed")
         record_handled_exception(exc)
+        await report_down(healthcheck, failure_message(exc), exc=exc)
         return 1
+
+    if result.submit_failed:
+        # Already an error-tracker event, from `cohort.submit`.
+        await ping_down(healthcheck, "recommendations submit: the batch could not be created")
+    elif result.nobody_sent:
+        if result.compile_failed:
+            await ping_down(
+                healthcheck,
+                f"recommendations submit: nobody was sent, and {result.compile_failed} "
+                f"payload(s) failed to compile",
+            )
+        else:
+            await ping_up(healthcheck, duration_ms=elapsed_ms(started))
     return 0 if result.ok else 1
 
 

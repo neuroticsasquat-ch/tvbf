@@ -701,7 +701,8 @@ class TestCollect:
 
         monkeypatch.setattr(answer, "read_response", flaky)
 
-        assert await _collect(provider, fake) == 0
+        # 1: one of two is more than a fifth of the cohort (NEU-2565).
+        assert await _collect(provider, fake) == 1
 
         after = await _requests(session)
         (failed,) = await _sets(session, broken.id)
@@ -1044,8 +1045,9 @@ class TestRescue:
         }
         chat = Chat(_chat_invalid())
 
-        # 0: a user who ended `failed` is settled, and next week's submit sends them.
-        assert await _collect(provider, fake, chat) == 0
+        # Settled, and next week's submit sends them. 1 all the same: one of one is
+        # more than a fifth of the cohort (NEU-2565).
+        assert await _collect(provider, fake, chat) == 1
 
         assert len(chat.requests) == 1
         (failed,) = await _sets(session, user.id)
@@ -1203,7 +1205,8 @@ class TestRescue:
 
         fake.calls.clear()
         chat = Chat(_chat_answer(("Dark", 2017)))
-        assert await _collect(settings, fake, chat) == 0
+        # 1: the cohort is finished, with three of four `failed` (NEU-2565).
+        assert await _collect(settings, fake, chat) == 1
 
         assert fake.calls == []
         assert len(chat.requests) == 1
@@ -1316,6 +1319,8 @@ class TestOutstanding:
         assert datetime.fromisoformat(line["next_poll_at"]) > datetime.now(UTC)
         assert set(line) == {"outstanding", "open_batches", "undeleted_batches", "next_poll_at"}
 
+        (request,) = (await _requests(session)).values()
+        fake.results = {str(request.id): _answer(("Dark", 2017))}
         assert await _collect(provider, fake) == 0
         capsys.readouterr()
         assert (await self._line(capsys))["outstanding"] is False
@@ -1384,3 +1389,148 @@ class TestTheSynchronousPass:
 
         assert await _count(session, RecommendationBatch) == 0
         assert await _count(session, UserRecommendationSet) == 3
+
+
+HEALTHCHECK = "https://hc.example.com/recommendations"
+
+
+@pytest.fixture
+def deadman(monkeypatch, provider):
+    """`provider`'s settings with `HEALTHCHECK_RECOMMENDATIONS_URL` set; `provider` clears them."""
+    monkeypatch.setenv("HEALTHCHECK_RECOMMENDATIONS_URL", HEALTHCHECK)
+    get_settings.cache_clear()
+    return get_settings()
+
+
+async def _pinged(job, settings, fake, chat: Callable[..., Any] | None = None):
+    """Run `job` and return its exit code and the statuses it pinged, in order."""
+    with respx.mock:
+        ping = respx.get(HEALTHCHECK).mock(return_value=httpx.Response(200))
+        if chat is not None:
+            respx.post(COMPLETIONS).mock(side_effect=chat)
+        code = await job.run(settings, make_client=fake.factory)
+    return code, [call.request.url.params["status"] for call in ping.calls]
+
+
+class TestTheDeadman:
+    """NEU-2565: the monitor goes up when collect finishes the cohort, not at submit."""
+
+    async def test_a_submit_that_creates_a_batch_pings_nothing(
+        self, session, catalog, deadman, fake
+    ):
+        await _users(session, 2)
+
+        assert await _pinged(recommendations_submit, deadman, fake) == (0, [])
+        assert "create" in fake.calls
+
+    async def test_a_submit_that_cannot_create_one_pings_down_once(
+        self, session, catalog, deadman, fake
+    ):
+        await _users(session, 2)
+        fake.create_raises = RuntimeError("the provider said no")
+
+        assert await _pinged(recommendations_submit, deadman, fake) == (1, ["down"])
+
+    async def test_a_submit_with_nobody_to_send_pings_up(self, session, catalog, deadman, fake):
+        """An empty cohort is finished at submit: no collect will ever finish it."""
+        (user,) = await _users(session, 1)
+        await _mark_unchanged(session, user.id)
+
+        assert await _pinged(recommendations_submit, deadman, fake) == (0, ["up"])
+        assert fake.calls == []
+
+    async def test_a_submit_with_a_batch_open_pings_nothing(
+        self, session, catalog, provider, deadman, fake
+    ):
+        await _submitted(session, provider, fake, 1)
+
+        assert await _pinged(recommendations_submit, deadman, fake) == (0, [])
+
+    async def test_a_collect_that_finishes_the_cohort_pings_up_once(
+        self, session, catalog, provider, deadman, fake
+    ):
+        users = await _submitted(session, provider, fake, 2)
+        requests = await _requests(session)
+        fake.results = {str(requests[u.id].id): _answer(("Dark", 2017)) for u in users}
+
+        assert await _pinged(recommendations_collect, deadman, fake) == (0, ["up"])
+        # Run again on the finished cohort, as a hand-run or a late chain would.
+        assert await _pinged(recommendations_collect, deadman, fake) == (0, [])
+
+    async def test_a_collect_that_leaves_the_batch_running_pings_nothing(
+        self, session, catalog, provider, deadman, fake
+    ):
+        await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.IN_PROGRESS
+
+        assert await _pinged(recommendations_collect, deadman, fake) == (0, [])
+
+    async def test_the_rescue_that_finishes_the_cohort_is_what_pings_up(
+        self, session, catalog, provider, deadman, fake
+    ):
+        """A rescue left unfinished pings for its cause; the collect that finishes it, up."""
+        answered, missing = await _submitted(session, provider, fake, 2)
+        requests = await _requests(session)
+        fake.results = {str(requests[answered.id].id): _answer(("Dark", 2017))}
+
+        withdrawn = Chat(_chat_withdrawn())
+        assert await _pinged(recommendations_collect, deadman, fake, withdrawn) == (1, ["down"])
+        assert batches.is_rescuable(await _request_for(session, missing.id))
+
+        rescued = Chat(_chat_answer(("Dark", 2017)))
+        assert await _pinged(recommendations_collect, deadman, fake, rescued) == (0, ["up"])
+
+    async def test_an_abandoned_rescue_pings_down(
+        self, session, catalog, provider, deadman, fake, monkeypatch
+    ):
+        settings = _with_concurrency(monkeypatch, 1)  # keeps `deadman`'s URL
+        await _submitted(session, settings, fake, 4)
+        fake.status = BatchStatus.FAILED
+
+        assert await _pinged(recommendations_collect, settings, fake, Chat(_chat_failed())) == (
+            1,
+            ["down"],
+        )
+
+    async def test_a_cohort_with_more_than_a_fifth_failed_pings_down_and_exits_1(
+        self, session, catalog, provider, deadman, fake
+    ):
+        answered, missing = await _submitted(session, provider, fake, 2)
+        requests = await _requests(session)
+        fake.results = {str(requests[answered.id].id): _answer(("Dark", 2017))}
+
+        assert await _pinged(recommendations_collect, deadman, fake, Chat(_chat_invalid())) == (
+            1,
+            ["down"],
+        )
+        assert (await _request_for(session, missing.id)).state == batches.REQUEST_FAILED
+
+    async def test_a_fifth_failed_is_tolerated(self, session, catalog, provider, deadman, fake):
+        users = await _submitted(session, provider, fake, 5)
+        requests = await _requests(session)
+        fake.results = {str(requests[u.id].id): _answer(("Dark", 2017)) for u in users[1:]}
+
+        assert await _pinged(recommendations_collect, deadman, fake, Chat(_chat_invalid())) == (
+            0,
+            ["up"],
+        )
+
+    async def test_a_withdrawn_model_pings_down_once(
+        self, session, catalog, provider, deadman, fake
+    ):
+        await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+
+        assert await _pinged(recommendations_collect, deadman, fake, Chat(_chat_withdrawn())) == (
+            1,
+            ["down"],
+        )
+
+    async def test_an_unreadable_state_before_48_hours_pings_nothing(
+        self, session, catalog, provider, deadman, fake
+    ):
+        """The batch wait asks again in minutes: a down ping would outlast the cause."""
+        await _submitted(session, provider, fake, 1)
+        fake.state_raises = RuntimeError("502")
+
+        assert await _pinged(recommendations_collect, deadman, fake) == (1, [])

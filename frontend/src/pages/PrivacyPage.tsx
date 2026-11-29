@@ -80,6 +80,21 @@ export function PrivacyPage() {
           </a>
           .
         </p>
+        <p>
+          Weekly show recommendations are generated from your viewing history by a model provider,{" "}
+          <a
+            href="https://deepinfra.com"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline"
+          >
+            DeepInfra
+          </a>
+          . Each week&apos;s recommendation requests are sent to the provider as a file. The file
+          rests on the provider&apos;s disk until the Service collects the answers: at most the
+          provider&apos;s 24-hour processing window plus the time to collect them. The Service then
+          deletes the file and its answers at the provider.
+        </p>
       </section>
 
       <section className="space-y-2">
@@ -98,7 +113,7 @@ export function PrivacyPage() {
       </section>
 
       <footer>
-        <time dateTime="2026-10-11">Last updated: 2026-10-11</time>
+        <time dateTime="2026-11-28">Last updated: 2026-11-28</time>
       </footer>
     </article>
   );
