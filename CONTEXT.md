@@ -250,8 +250,14 @@ _Avoid_: job, bulk run, group call
 **Cohort**:
 The users one submit sends to the model: everyone the regeneration gate and the generation floor let through that week. A user who is unchanged, or below the floor, is not in it. A cohort travels as one **batch**, one request per user.
 
-A cohort is **finished** when every one of its requests is settled: answered by the batch, or dealt with by the synchronous side. It is not the pass's **work list**, which is every user: the cohort is the part of it that is **due** and above the floor.
+A cohort is **finished** when every one of its requests is settled: answered by the batch, or dealt with by a **rescue**. It is not the pass's **work list**, which is every user: the cohort is the part of it that is **due** and above the floor.
 _Avoid_: batch (the provider's object), run, group
+
+**Rescue**:
+The one real-time call made for a request its **batch** did not settle: a request the batch ended without answering, or an answer that could not be believed. A rescue asks afresh, with the user's taste payload as it is that day, and it is the last call that request gets: the batch request was the first, and two is the ceiling.
+
+A rescue is not a second batch and not a queue. A rescue that fails leaves the user for next week's **cohort**, exactly as a failed call in the weekly pass does.
+_Avoid_: retry queue, fallback, second pass
 
 ### Notifications
 

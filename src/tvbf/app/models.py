@@ -1119,10 +1119,11 @@ class RecommendationBatchRequest(Base):
     or re-serialises through `payload.to_canonical_json`'s rules rather than
     `json.dumps`-ing this column.
 
-    The six states are `recommendation_batch_repo`'s vocabulary and NEU-2563's
-    contract: `pending`, then one of `answered`, `superseded`, `failed` (all
-    settled) or `unanswered`, `unbelievable` (left for the synchronous side,
-    payload kept).
+    The seven states are `recommendation_batch_repo`'s vocabulary: `pending`,
+    then one of `answered`, `superseded`, `failed` (all settled) or
+    `unanswered`, `unbelievable` (left for the synchronous side, payload kept,
+    and **rescuable** while it is), and `rescued` (NEU-2563: collect's rescue
+    dealt with it, settled).
 
     Both FKs into `app` cascade from their parent, so account deletion removes a
     user's requests; `set_id` is SET NULL, since a set is only ever deleted with
@@ -1134,7 +1135,7 @@ class RecommendationBatchRequest(Base):
         PrimaryKeyConstraint("id", name="pk_recommendation_batch_request"),
         CheckConstraint(
             "state IN ('pending', 'answered', 'superseded', 'failed', 'unanswered', "
-            "'unbelievable')",
+            "'unbelievable', 'rescued')",
             name="ck_recommendation_batch_request_state",
         ),
         UniqueConstraint("batch_id", "user_id", name="uq_recommendation_batch_request_batch_user"),
@@ -1160,7 +1161,10 @@ class RecommendationBatchRequest(Base):
     )
     state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
     payload_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    compiled_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # `none_as_null`: a cleared payload is SQL NULL, never JSON `null`. Without
+    # it, `None` is written as JSON `null`, `IS NOT NULL` still matches, and a
+    # cleared request stays rescuable forever (NEU-2563).
+    compiled_payload: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     set_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey(

@@ -1,10 +1,11 @@
-"""The weekly cohort as a batch: submit, collect, outstanding (NEU-2562).
+"""The weekly cohort as a batch: submit, collect, outstanding (NEU-2562), and the rescue (NEU-2563).
 
 The seam is the batch client (spec §9): every test passes `FakeBatchClient`,
 which records its calls and returns scripted states and results, through the
 job modules' `make_client` argument. No test reaches DeepInfra, and `respx`
-wraps every submit and collect with no routes, so any HTTP request at all —
-a chat call included — fails the test.
+wraps every submit and collect. The rescue's chat call is the second seam,
+mocked at the wire as the pass's tests mock it: a test that expects one passes a
+`Chat`, and a chat request with none routed fails that user's turn.
 
 The job modules' `run()` is what the tests drive, so the lock, the revision
 check and the exit codes are exercised as the process runs them. `main()` is
@@ -12,9 +13,11 @@ not, for `test_reconcile_cli.py`'s reason: its `asyncio.run` would rebuild the
 loop under the shared engine's pooled connections.
 """
 
+import asyncio
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -57,10 +60,12 @@ from tvbf.llm.types import (
     LLMResponse,
     LLMResponseInvalid,
 )
-from tvbf.recommendations import answer, cohort
+from tvbf.recommendations import answer, cohort, synchronous
 from tvbf.recommendations.payload import PROMPT_VERSION, build_payload
 
 MODEL = "deepseek-ai/DeepSeek-V4-Pro-0813"
+
+COMPLETIONS = "https://api.deepinfra.com/v1/openai/chat/completions"
 
 TRACKED = 982_000
 """The first of the ten shows every seeded user tracks: enough to clear the floor."""
@@ -214,14 +219,94 @@ def _answer(*titles: tuple[str, int], input_tokens=6_000, output_tokens=900) -> 
     )
 
 
+def _chat_answer(
+    *titles: tuple[str, int], prompt_tokens: int = 7_000, completion_tokens: int = 800
+) -> httpx.Response:
+    """A chat-completions body in the shape the recordings have."""
+    content = json.dumps(_answer(*titles).parsed)
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {"finish_reason": "stop", "message": {"role": "assistant", "content": content}}
+            ],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+        },
+    )
+
+
+def _chat_invalid() -> httpx.Response:
+    """A body whose content does not decode: `LLMResponseInvalid`."""
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {"finish_reason": "stop", "message": {"role": "assistant", "content": "nope"}}
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        },
+    )
+
+
+def _chat_failed() -> httpx.Response:
+    """A 400, which the client does not retry: `LLMRequestFailed`, one call."""
+    return httpx.Response(400, json={"error": "gone"})
+
+
+def _chat_withdrawn() -> httpx.Response:
+    """As DeepInfra answers once it withdraws the model: `LLMModelNotFound`."""
+    return httpx.Response(
+        404,
+        json={
+            "error": {
+                "message": f"The model `{MODEL}` does not exist",
+                "type": "invalid_request_error",
+                "param": None,
+                "code": "model_not_found",
+            }
+        },
+    )
+
+
+class Chat:
+    """The chat endpoint, scripted: one response a call, in order, the last repeating."""
+
+    def __init__(self, *responses: httpx.Response) -> None:
+        self.responses = list(responses)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+
+
 async def _submit(settings, fake: FakeBatchClient) -> int:
     with respx.mock:
         return await recommendations_submit.run(settings, make_client=fake.factory)
 
 
-async def _collect(settings, fake: FakeBatchClient) -> int:
+async def _collect(settings, fake: FakeBatchClient, chat: Callable[..., Any] | None = None) -> int:
     with respx.mock:
+        if chat is not None:
+            respx.post(COMPLETIONS).mock(side_effect=chat)
         return await recommendations_collect.run(settings, make_client=fake.factory)
+
+
+def _with_concurrency(monkeypatch, bound: int):
+    """Settings with `RECOMMENDATION_CONCURRENCY` set; `provider`'s teardown clears them."""
+    monkeypatch.setenv("RECOMMENDATION_CONCURRENCY", str(bound))
+    get_settings.cache_clear()
+    return get_settings()
+
+
+@pytest.fixture
+def no_rescue(monkeypatch):
+    """Stand the rescue down, so a test sees collect's marking alone (NEU-2562 §6.4)."""
+
+    async def stood_down(settings, model, result) -> None:
+        return None
+
+    monkeypatch.setattr(cohort, "_rescue", stood_down)
 
 
 async def _batches(session) -> list[RecommendationBatch]:
@@ -521,9 +606,10 @@ class TestCollect:
 
         monkeypatch.setattr(answer, "read_response", spy)
 
-        assert await _collect(provider, fake) == 0
+        # The two unanswered are rescued, through the same reading path.
+        assert await _collect(provider, fake, Chat(_chat_answer(("Shōgun", 2024)))) == 0
 
-        assert len(read) == 1
+        assert len(read) == 3
         (written,) = await _sets(session, answered.id)
         assert written.status == SET_STATUS_SUCCEEDED
         assert (written.payload_hash, written.compiled_payload) == (
@@ -544,14 +630,15 @@ class TestCollect:
         assert after[answered.id].set_id == written.id
         assert after[answered.id].compiled_payload is None
         for user in (failed_line, absent):
-            assert after[user.id].state == batches.UNANSWERED
-            assert after[user.id].compiled_payload is not None
-            assert await _sets(session, user.id) == []
+            (rescued,) = await _sets(session, user.id)
+            assert after[user.id].state == batches.RESCUED
+            assert after[user.id].set_id == rescued.id
+            assert after[user.id].compiled_payload is None
         (batch,) = await _batches(session)
         assert batch.status == batches.COLLECTED and batch.closed_at is not None
 
     async def test_answers_that_cannot_be_believed_are_marked(
-        self, session, catalog, provider, fake
+        self, session, catalog, provider, fake, no_rescue
     ):
         parsed, invalid, contract = await _submitted(session, provider, fake, 3)
         requests = await _requests(session)
@@ -565,7 +652,8 @@ class TestCollect:
             ),
         }
 
-        assert await _collect(provider, fake) == 0
+        # 1: with the rescue stood down, all three are still rescuable (S8).
+        assert await _collect(provider, fake) == 1
 
         after = await _requests(session)
         (written,) = await _sets(session, parsed.id)
@@ -704,11 +792,14 @@ class TestCollect:
         assert fake.deleted == []
 
         await _age_past_the_give_up(session)
-        assert await _collect(provider, fake) == 0
+        chat = Chat(_chat_answer(("Dark", 2017)))
+        assert await _collect(provider, fake, chat) == 0
 
         (batch,) = await _batches(session)
         assert batch.status == batches.COLLECTED
-        assert {r.state for r in (await _requests(session)).values()} == {batches.UNANSWERED}
+        # Given up as `unanswered`, then rescued.
+        assert {r.state for r in (await _requests(session)).values()} == {batches.RESCUED}
+        assert len(chat.requests) == 2
         assert fake.deleted == [["file-input"]]
 
     async def test_an_unreadable_state_before_48_hours_exits_1(
@@ -722,14 +813,20 @@ class TestCollect:
         assert (await _batches(session))[0].status == batches.OPEN
 
     async def test_a_withdrawn_model_leaves_requests_unanswered_and_exits_1(
-        self, session, catalog, provider, fake
+        self, session, catalog, provider, fake, monkeypatch
     ):
+        """S10: the configured model is the batch's, so the rescue does not start."""
         (user,) = await _submitted(session, provider, fake, 1)
         requests = await _requests(session)
         fake.results = {str(requests[user.id].id): LLMModelNotFound("not served")}
+        recorded: list[BaseException] = []
+        monkeypatch.setattr(cohort, "record_handled_exception", recorded.append)
+        chat = Chat(_chat_answer(("Dark", 2017)))
 
-        assert await _collect(provider, fake) == 1
+        assert await _collect(provider, fake, chat) == 1
 
+        assert chat.requests == []
+        assert [type(exc) for exc in recorded] == [LLMModelNotFound]
         assert (await _requests(session))[user.id].state == batches.UNANSWERED
         (batch,) = await _batches(session)
         assert batch.status == batches.COLLECTED and batch.files_deleted_at is not None
@@ -747,7 +844,8 @@ class TestCollect:
         (user,) = await _submitted(session, provider, fake, 1)
         if line is not None:
             fake.results = {str((await _requests(session))[user.id].id): line}
-        assert await _collect(provider, fake) == 0
+        # A rescue that stopped early: the model is withdrawn, so it stays rescuable.
+        assert await _collect(provider, fake, Chat(_chat_withdrawn())) == 1
         assert (await _requests(session))[user.id].compiled_payload is not None
 
         assert await _submit(provider, fake) == 0
@@ -771,9 +869,10 @@ class TestCollect:
         await _submitted(session, provider, fake, 2)
         fake.status = BatchStatus.FAILED
 
-        assert await _collect(provider, fake) == 0
+        assert await _collect(provider, fake, Chat(_chat_answer(("Dark", 2017)))) == 0
 
-        assert {r.state for r in (await _requests(session)).values()} == {batches.UNANSWERED}
+        # Every one `unanswered`, then rescued.
+        assert {r.state for r in (await _requests(session)).values()} == {batches.RESCUED}
         (batch,) = await _batches(session)
         assert batch.status == batches.COLLECTED
         assert fake.deleted == [["file-input"]]
@@ -790,12 +889,15 @@ class TestCollect:
 
         monkeypatch.setattr(fake, "download", unreadable)
 
-        assert await _collect(provider, fake) == (0 if old else 1)
+        chat = Chat(_chat_answer(("Dark", 2017)))
+        assert await _collect(provider, fake, chat) == (0 if old else 1)
 
         (batch,) = await _batches(session)
         assert batch.status == (batches.COLLECTED if old else batches.OPEN)
         (request,) = (await _requests(session)).values()
-        assert request.state == (batches.UNANSWERED if old else batches.PENDING)
+        # Given up as `unanswered` and rescued; a pending request is not rescuable.
+        assert request.state == (batches.RESCUED if old else batches.PENDING)
+        assert len(chat.requests) == (1 if old else 0)
 
     async def test_an_unreadable_state_at_48_hours_is_given_up(
         self, session, catalog, provider, fake
@@ -803,10 +905,14 @@ class TestCollect:
         await _submitted(session, provider, fake, 1)
         await _age_past_the_give_up(session)
         fake.state_raises = LLMRequestFailed("503 from the model provider (no error code)")
+        chat = Chat(_chat_answer(("Dark", 2017)))
 
-        assert await _collect(provider, fake) == 0
+        assert await _collect(provider, fake, chat) == 0
 
         assert (await _batches(session))[0].status == batches.COLLECTED
+        # Given up as `unanswered`, then rescued.
+        assert {r.state for r in (await _requests(session)).values()} == {batches.RESCUED}
+        assert len(chat.requests) == 1
 
     async def test_a_request_whose_failure_cannot_be_recorded_stays_pending(
         self, session, catalog, provider, fake, monkeypatch
@@ -825,6 +931,361 @@ class TestCollect:
         assert (await _requests(session))[user.id].state == batches.PENDING
         assert (await _batches(session))[0].status == batches.OPEN
         assert fake.deleted == []
+
+
+NOWHERE = [(f"Nowhere {n}", 2001) for n in range(3)]
+"""Three titles that resolve to nothing: beside one that does, an unbelievable answer."""
+
+
+async def _request_for(session, user_id: UUID) -> RecommendationBatchRequest:
+    return (await _requests(session))[user_id]
+
+
+async def _set_rows(session, set_id: UUID) -> list[int]:
+    return list(
+        (
+            await session.execute(
+                select(UserRecommendation.show_id)
+                .where(UserRecommendation.set_id == set_id)
+                .order_by(UserRecommendation.rank)
+            )
+        ).scalars()
+    )
+
+
+class TestRescue:
+    """NEU-2563: one real-time call, through the pool, for a request the batch did not settle."""
+
+    async def test_one_unanswered_of_three_is_rescued_by_one_call(
+        self, session, catalog, provider, fake
+    ):
+        first, second, missing = await _submitted(session, provider, fake, 3)
+        requests = await _requests(session)
+        fake.results = {str(requests[u.id].id): _answer(("Dark", 2017)) for u in (first, second)}
+        chat = Chat(_chat_answer(("Shōgun", 2024)))
+
+        assert await _collect(provider, fake, chat) == 0
+
+        assert len(chat.requests) == 1
+        after = await _requests(session)
+        for user in (first, second):
+            assert after[user.id].state == batches.ANSWERED
+        (rescued,) = await _sets(session, missing.id)
+        assert after[missing.id].state == batches.RESCUED
+        assert after[missing.id].set_id == rescued.id
+        assert after[missing.id].compiled_payload is None
+        assert rescued.status == SET_STATUS_SUCCEEDED
+        assert await _set_rows(session, rescued.id) == [CANDIDATE + 1]
+        assert (rescued.model, rescued.prompt_version) == (MODEL, PROMPT_VERSION)
+        assert (rescued.input_tokens, rescued.output_tokens) == (7_000, 800)
+        # SQL NULL, not JSON `null`: "rescuable" reads `IS NOT NULL`.
+        cleared = (
+            await session.execute(
+                select(func.count())
+                .select_from(RecommendationBatchRequest)
+                .where(RecommendationBatchRequest.compiled_payload.is_(None))
+            )
+        ).scalar_one()
+        assert cleared == 3
+
+    async def test_a_rescue_compiles_the_payload_afresh(self, session, catalog, provider, fake):
+        """S1: a user who changed their taste since submit is asked with today's payload."""
+        (user,) = await _submitted(session, provider, fake, 1)
+        sent_hash = (await _request_for(session, user.id)).payload_hash
+        session.add(UserShowWatch(user_id=user.id, show_id=CANDIDATE + 1))
+        await session.commit()
+        today = await build_payload(session, user_id=user.id, model=MODEL)
+
+        chat = Chat(_chat_answer(("Dark", 2017)))
+        assert await _collect(provider, fake, chat) == 0
+
+        (rescued,) = await _sets(session, user.id)
+        assert rescued.payload_hash == today.hash != sent_hash
+        assert today.json in json.loads(chat.requests[0].content)["messages"][1]["content"]
+
+    @pytest.mark.parametrize(
+        ("retry", "replaced"),
+        [
+            pytest.param((("Dark", 2017), ("Shōgun", 2024)), True, id="more rows"),
+            pytest.param((("Shōgun", 2024),), False, id="no more rows"),
+        ],
+    )
+    async def test_a_stored_unbelievable_answer_earns_one_call(
+        self, session, catalog, provider, fake, retry, replaced
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.results = {
+            str((await _request_for(session, user.id)).id): _answer(("Dark", 2017), *NOWHERE)
+        }
+        chat = Chat(_chat_answer(*retry))
+
+        assert await _collect(provider, fake, chat) == 0
+
+        assert len(chat.requests) == 1
+        sets = await _sets(session, user.id)
+        stored = sets[0]
+        request = await _request_for(session, user.id)
+        assert request.state == batches.RESCUED
+        assert request.compiled_payload is None
+        if replaced:
+            assert len(sets) == 2
+            assert request.set_id == sets[1].id
+            assert await _set_rows(session, sets[1].id) == [CANDIDATE, CANDIDATE + 1]
+        else:
+            assert sets == [stored]
+            assert request.set_id == stored.id
+
+    async def test_nothing_stored_and_a_second_bad_answer_is_failed(
+        self, session, catalog, provider, fake
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.results = {
+            str((await _request_for(session, user.id)).id): LLMResponseInvalid("did not decode")
+        }
+        chat = Chat(_chat_invalid())
+
+        # 0: a user who ended `failed` is settled, and next week's submit sends them.
+        assert await _collect(provider, fake, chat) == 0
+
+        assert len(chat.requests) == 1
+        (failed,) = await _sets(session, user.id)
+        assert failed.status == SET_STATUS_FAILED
+        request = await _request_for(session, user.id)
+        assert (request.state, request.set_id, request.compiled_payload) == (
+            batches.REQUEST_FAILED,
+            failed.id,
+            None,
+        )
+
+    async def test_a_retry_that_fails_keeps_the_stored_answer_and_is_not_counted(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        """S9. Failed, kept, failed, failed is three in a row: the kept one neither
+        counts toward the run nor breaks it, so the fourth is called and the fifth
+        is not."""
+        settings = _with_concurrency(monkeypatch, 1)
+        users = await _submitted(session, settings, fake, 5)
+        kept = users[1]
+        fake.results = {
+            str((await _request_for(session, kept.id)).id): _answer(("Dark", 2017), *NOWHERE)
+        }
+        chat = Chat(_chat_failed())
+
+        assert await _collect(settings, fake, chat) == 1
+
+        assert len(chat.requests) == 4
+        (stored,) = await _sets(session, kept.id)
+        assert stored.status == SET_STATUS_SUCCEEDED
+        after = await _requests(session)
+        assert (after[kept.id].state, after[kept.id].set_id) == (batches.RESCUED, stored.id)
+        for user in (users[0], users[2], users[3]):
+            assert after[user.id].state == batches.REQUEST_FAILED
+        assert after[users[4].id].state == batches.UNANSWERED
+        assert after[users[4].id].compiled_payload is not None
+
+    async def test_the_rescue_never_exceeds_the_bound(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        """A provider that holds every answer until released, as the pass's test does."""
+        settings = _with_concurrency(monkeypatch, 3)
+        await _submitted(session, settings, fake, 6)
+        fake.status = BatchStatus.FAILED  # all six left unanswered
+        in_flight = 0
+        peak = 0
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        async def held(request: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            if in_flight == 3:
+                reached.set()
+            await release.wait()
+            in_flight -= 1
+            return _chat_answer(("Dark", 2017))
+
+        running = asyncio.create_task(_collect(settings, fake, held))
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=10)
+            # Time for a fourth request to arrive, if anything would send one.
+            await asyncio.sleep(0.2)
+            assert in_flight == 3
+        finally:
+            release.set()
+            code = await running
+
+        assert code == 0
+        assert peak == 3
+        assert {r.state for r in (await _requests(session)).values()} == {batches.RESCUED}
+
+    async def test_a_withdrawn_model_ends_the_rescue_and_blames_nobody(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        settings = _with_concurrency(monkeypatch, 1)
+        await _submitted(session, settings, fake, 2)
+        fake.status = BatchStatus.FAILED
+        recorded: list[BaseException] = []
+        monkeypatch.setattr(cohort, "record_handled_exception", recorded.append)
+        monkeypatch.setattr(synchronous, "record_handled_exception", recorded.append)
+        chat = Chat(_chat_withdrawn())
+
+        assert await _collect(settings, fake, chat) == 1
+
+        assert len(chat.requests) == 1
+        assert await _count(session, UserRecommendationSet) == 0
+        rows = (await _requests(session)).values()
+        assert {(r.state, r.compiled_payload is not None) for r in rows} == {
+            (batches.UNANSWERED, True)
+        }
+        assert [type(exc) for exc in recorded] == [LLMModelNotFound]
+
+    async def test_the_counts_survive_a_withdrawn_model(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        """NEU-2565 reads them: a failure before the 404 is still counted."""
+        settings = _with_concurrency(monkeypatch, 1)
+        await _submitted(session, settings, fake, 3)
+        fake.status = BatchStatus.FAILED
+
+        with respx.mock:
+            respx.post(COMPLETIONS).mock(side_effect=Chat(_chat_failed(), _chat_withdrawn()))
+            result = await cohort.collect(make_client=fake.factory, settings=settings)
+
+        assert (result.rescue_called, result.rescue_failed) == (2, 1)
+        assert result.model_not_found and result.left_rescuable == 2
+        assert not result.ok
+
+    async def test_a_user_with_a_set_for_these_bytes_since_is_superseded(
+        self, session, catalog, provider, fake
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+        assert await _collect(provider, fake, Chat(_chat_withdrawn())) == 1
+        await _mark_unchanged(session, user.id)  # a synchronous run, between collects
+        chat = Chat(_chat_answer(("Dark", 2017)))
+
+        assert await _collect(provider, fake, chat) == 0
+
+        assert chat.requests == []
+        request = await _request_for(session, user.id)
+        assert (request.state, request.compiled_payload) == (batches.SUPERSEDED, None)
+
+    async def test_a_user_now_below_the_floor_is_rescued_without_a_call(
+        self, session, catalog, provider, fake
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+        await session.execute(delete(UserShowWatch).where(UserShowWatch.show_id > TRACKED))
+        await session.commit()
+        chat = Chat(_chat_answer(("Dark", 2017)))
+
+        assert await _collect(provider, fake, chat) == 0
+
+        assert chat.requests == []
+        (floor,) = await _sets(session, user.id)
+        assert floor.status == SET_STATUS_INSUFFICIENT_HISTORY
+        request = await _request_for(session, user.id)
+        assert (request.state, request.set_id) == (batches.RESCUED, None)
+
+    async def test_an_abandoned_rescue_is_finished_by_the_next_collect(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        settings = _with_concurrency(monkeypatch, 1)
+        users = await _submitted(session, settings, fake, 4)
+        fake.status = BatchStatus.FAILED
+
+        assert await _collect(settings, fake, Chat(_chat_failed())) == 1
+
+        assert await _count(session, UserRecommendationSet) == 3
+        assert (await _request_for(session, users[3].id)).state == batches.UNANSWERED
+        assert (await cohort.read_outstanding()).outstanding is False
+
+        fake.calls.clear()
+        chat = Chat(_chat_answer(("Dark", 2017)))
+        assert await _collect(settings, fake, chat) == 0
+
+        assert fake.calls == []
+        assert len(chat.requests) == 1
+        assert (await _request_for(session, users[3].id)).state == batches.RESCUED
+
+    async def test_after_a_submit_clears_them_nothing_is_rescued(
+        self, session, catalog, provider, fake
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+        assert await _collect(provider, fake, Chat(_chat_withdrawn())) == 1
+        fake.status = BatchStatus.COMPLETED
+        assert await _submit(provider, fake) == 0
+        fake.status = BatchStatus.IN_PROGRESS  # the new batch is not read yet
+        chat = Chat(_chat_answer(("Dark", 2017)))
+
+        assert await _collect(provider, fake, chat) == 0
+
+        assert chat.requests == []
+
+    async def test_the_files_are_deleted_before_the_first_call(
+        self, session, catalog, provider, fake
+    ):
+        await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+        seen: list[list[str]] = []
+        chat = Chat(_chat_answer(("Dark", 2017)))
+
+        def first_call(request: httpx.Request) -> httpx.Response:
+            seen.append(list(fake.calls))
+            return chat(request)
+
+        assert await _collect(provider, fake, first_call) == 0
+
+        assert seen and seen[0][-1] == "delete_files"
+
+    async def test_a_failure_that_cannot_be_recorded_stays_rescuable(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.status = BatchStatus.FAILED
+        original = recommendation_repo.write_set
+
+        async def no_failed_set(db, **kwargs):
+            if kwargs["status"] == SET_STATUS_FAILED:
+                raise RuntimeError("the database fell over")
+            return await original(db, **kwargs)
+
+        monkeypatch.setattr(recommendation_repo, "write_set", no_failed_set)
+
+        assert await _collect(provider, fake, Chat(_chat_failed())) == 1
+
+        request = await _request_for(session, user.id)
+        assert (request.state, request.compiled_payload is not None) == (
+            batches.UNANSWERED,
+            True,
+        )
+
+    async def test_a_bound_over_the_cap_refuses_before_the_lock(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        await _submitted(session, provider, fake, 1)
+        fake.calls.clear()
+        settings = _with_concurrency(monkeypatch, synchronous.MAX_CONCURRENCY + 1)
+
+        assert await _collect(settings, fake) == 1
+
+        assert fake.calls == []
+        assert (await _batches(session))[0].status == batches.OPEN
+
+    async def test_with_nothing_rescuable_no_chat_client_is_built(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        (user,) = await _submitted(session, provider, fake, 1)
+        fake.results = {str((await _request_for(session, user.id)).id): _answer(("Dark", 2017))}
+
+        def refused(settings, model):
+            raise AssertionError("no chat client should be built")
+
+        monkeypatch.setattr(synchronous, "client", refused)
+
+        assert await _collect(provider, fake) == 0
 
 
 class TestOutstanding:

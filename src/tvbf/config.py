@@ -128,9 +128,10 @@ class Settings(BaseSettings):
     deepinfra_rate_limit_window_seconds: int = Field(
         default=1, alias="DEEPINFRA_RATE_LIMIT_WINDOW_SECONDS"
     )
-    # How many users' turns the weekly pass runs at once (NEU-2546). Capped at
-    # `jobs.weekly_recommendations.MAX_CONCURRENCY`, and the cap is enforced by
-    # the job rather than here: a value over it refuses to start the *pass*, and
+    # How many users' turns the weekly pass, and collect's rescue, run at once
+    # (NEU-2546, NEU-2563). Capped at `recommendations.synchronous.MAX_CONCURRENCY`,
+    # and the cap is enforced by the jobs rather than here: a value over it
+    # refuses to start the *pass* or *collect*, and
     # validating it on `Settings` would refuse to start the API as well, which
     # has no use for it.
     recommendation_concurrency: int = Field(default=5, alias="RECOMMENDATION_CONCURRENCY")
