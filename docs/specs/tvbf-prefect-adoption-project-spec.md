@@ -134,6 +134,10 @@ Not built there yet: the worker on the box (NEU-2523), the deploy gate (NEU-2522
 batch wait (NEU-2535, NEU-2520, NEU-2536), and every DeepInfra batch ticket (NEU-2364,
 NEU-2367, NEU-2372). The schema check (NEU-2521) is in progress.
 
+**Since 2026-11-28:** the batch wait is merged (NEU-2520), built for Anthropic batches. The
+DeepInfra batch tickets will not be built as written: ss.fm tested DeepInfra and kept
+Claude, and that project is being re-planned. §4.14 and D6 are amended to match.
+
 ### 3.6 Prefect facts this design leans on (ss.fm spec §2.6)
 
 - Prefect 3.9.5 pins `fastapi<0.151`. tvbf runs 0.164.0, so the two cannot share an environment.
@@ -469,7 +473,12 @@ Each ticket is a PR, then manual steps.
 ### 4.14 The batch
 
 NEU-2550's design, at the depth this project fixes. Tickets 2 to 5 below are labelled
-`planit`: their shapes are ported from ss.fm code that does not exist yet (§3.5).
+`planit`: this spec does not fix their shapes, and each ticket's `planit` does.
+
+**Amended 2026-11-28: the batch is built here.** As written, tickets 2, 4 and 5 waited on
+ss.fm's DeepInfra batch tickets and ported them (D6). ss.fm then tested DeepInfra and kept
+Claude, so those tickets (NEU-2364, NEU-2367, NEU-2372) will not be built as written and
+there is nothing to port. No M3 ticket waits on another repository.
 
 **Rules that are fixed**
 
@@ -477,12 +486,16 @@ NEU-2550's design, at the depth this project fixes. Tickets 2 to 5 below are lab
   everything else: the admin trigger, `--user`, the one retry for an answer that cannot be
   believed, and any request a batch ended without answering.
 - **One user per request.** A batch is a file of one-user requests.
-- Port ss.fm's batch work where it exists. Do not build it first here. The adapter waits on
-  NEU-2364 and NEU-2367, the rescue on NEU-2372, and the wait on NEU-2520.
+- The adapter, submit and collect, and the rescue are built here. The adapter starts from
+  `scripts/probe_deepinfra_batch.py` and what the probe recorded (NEU-2558). The wait's
+  flow starts from ss.fm's merged batch wait (NEU-2520), which is the one piece that exists.
 - A flow never reads the app's tables. The wait meets the app at a command's argument
-  list, its exit code, and one JSON line an `outstanding` command prints (ss.fm spec §4.11).
-- The provider's input and output files are deleted once results are written, and the app
-  records when. Files are created with a short expiry as a second line.
+  list, its exit code, and one JSON line an `outstanding` command prints. The line's fields
+  and the poll grid are tvbf's, fixed by NEU-2562's `planit`. ss.fm's (its spec §4.11) were
+  drawn for Anthropic batches and are prior art, not a contract.
+- The provider's input, output and error files are deleted once results are written, and
+  the app records when. The error file exists even when no request failed (the probe).
+  Files are created with a short expiry as a second line.
 - The `tvbf/recommendations` monitor goes up when collect finishes, not when submit does.
 
 **1. The probe, which can stop the story.** It needs no Prefect and runs first.
@@ -519,7 +532,8 @@ provider's files.
 
 **5. The wait.** A Prefect flow on `tvbf-jobs` that polls a batch and schedules its own next
 poll, with a daily look as the safety net. Nothing polls when no batch is open. It is exempt
-from the missed-run rule. Ported from ss.fm's batch wait (its spec §4.12).
+from the missed-run rule. Its shape starts from ss.fm's merged batch wait (its spec §4.12,
+NEU-2520).
 
 **6. The deadman and the privacy policy.** The monitor moves to collect. The policy
 (`frontend/src/pages/PrivacyPage.tsx`, *Third-Party Data Sources*) says requests rest on the
@@ -544,7 +558,7 @@ batch is one user per request.
 | D3 | **The cutover is four stages, upstream first** (§4.13). | One job a ticket; one window for five jobs. |
 | D4 | **A Coolify task is disabled at cutover and deleted after one green Prefect-started run.** | Three green runs: three more weeks for the weekly pass. Deleting at cutover, as ss.fm: a rollback is retyping a command and a timeout. |
 | D5 | **The batch probe runs first, unblocked.** The other five batch tickets are created blocked by it. | Creating them after the verdict; leaving the probe behind the Prefect work. |
-| D6 | **tvbf's batch tickets are blocked by ss.fm's.** | Building the adapter here first. |
+| D6 | **tvbf's batch tickets are built here and wait on no other repository** (amended 2026-11-28). As written, they were blocked by ss.fm's. | Waiting for ss.fm's DeepInfra batch work and porting it: ss.fm tested DeepInfra and kept Claude, so that work will not be built as written. |
 | D7 | **Prefect never retries** (§4.10). A crashed run is rerun by hand. | One automatic rerun; retries for the short jobs only. |
 | D8 | **Each cutover ticket rewrites its own jobs' notes**, in this repository and in ops. The last one sweeps. | One docs ticket at the end; rewriting everything up front. |
 
@@ -597,10 +611,10 @@ NEU-2550 and its six children (§4.14). The story stays blocked by NEU-2549.
 | Ticket | Blocked by | `planit` |
 | --- | --- | --- |
 | NEU-2558 Probe a DeepInfra batch for JSON mode and answer quality | — | no |
-| NEU-2560 Add a DeepInfra batch adapter | NEU-2558, NEU-2364, NEU-2367 | yes |
+| NEU-2560 Add a DeepInfra batch adapter | NEU-2558 | yes |
 | NEU-2562 Submit the weekly cohort as a batch and collect it | NEU-2560 | yes |
-| NEU-2563 Run the synchronous side through the bounded pool | NEU-2562, NEU-2372 | yes |
-| NEU-2564 Wait on a batch from a Prefect flow | NEU-2562, NEU-2520, NEU-2561 | yes |
+| NEU-2563 Run the synchronous side through the bounded pool | NEU-2562 | yes |
+| NEU-2564 Wait on a batch from a Prefect flow | NEU-2562, NEU-2561 | yes |
 | NEU-2565 Move the deadman to collect and say so in the privacy policy | NEU-2562, NEU-2564 | no |
 
 ## 7. Risks
@@ -620,5 +634,6 @@ NEU-2550 and its six children (§4.14). The story stays blocked by NEU-2549.
 - **Coolify settings have reverted after upgrades** (ops `backend-telemetry-env.md`). A
   disabled task could come back enabled between steps 2 and 6 of a cutover. Step 6 is not
   left for long: one day for a daily job, one week for the weekly pass.
-- **M3 moves at ss.fm's pace** after the probe.
+- **The batch has no second implementation to check against** since D6 was amended. The
+  adapter's shapes rest on one probe run of nine requests.
 - **Whether a batch honours JSON mode** is not stated in DeepInfra's docs. The probe answers it.

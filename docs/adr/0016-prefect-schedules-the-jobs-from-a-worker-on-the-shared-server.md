@@ -62,6 +62,9 @@ tvbf's:
   instead of waited for.
 - **Building the batch adapter here first.** Rejected: ss.fm plans the same adapter, its
   deletion and its rescue. tvbf's saving is about two cents per user per year, so it can wait.
+  **Reversed on 2026-11-28:** ss.fm tested DeepInfra and kept Claude, so it will not build
+  that adapter as planned. tvbf builds its own adapter, deletion and rescue, starting from
+  the batch probe (NEU-2558).
 
 ## Consequences
 
