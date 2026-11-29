@@ -143,7 +143,6 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from fractions import Fraction
 from uuid import UUID
 
 import sentry_sdk
@@ -170,6 +169,9 @@ from tvbf.jobs.scheduled import (
 from tvbf.llm.client import OpenAICompatClient
 from tvbf.logging_config import configure_logging
 from tvbf.recommendations import answer, synchronous
+from tvbf.recommendations.answer import (
+    TOLERATED_FAILURE_FRACTION as TOLERATED_FAILURE_FRACTION,
+)
 from tvbf.recommendations.payload import (
     GENERATION_FLOOR,
     INTERESTED_CAP,
@@ -205,13 +207,6 @@ job asks for the same number, so a value derived from anything (a hash of a
 name, a config value) is a way for two deployments to disagree silently. Postgres
 advisory locks share one keyspace per database, so a second job wanting one picks
 a different constant here rather than reusing this one.
-"""
-
-TOLERATED_FAILURE_FRACTION = Fraction(1, 5)
-"""Up to this share of the users a pass called for may fail and it still exits 0.
-
-A fraction rather than a float so "exactly a fifth" is exactly a fifth: 3 of 15
-is tolerated and 4 of 15 is not, with no rounding deciding the edge.
 """
 
 

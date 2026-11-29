@@ -24,6 +24,7 @@ import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 from uuid import UUID
 
@@ -55,6 +56,16 @@ from tvbf.recommendations.prompt import (
 )
 
 log = logging.getLogger(__name__)
+
+TOLERATED_FAILURE_FRACTION = Fraction(1, 5)
+"""Up to this share of the users a run called for may fail and it still exits 0.
+
+Both callers' rule (NEU-2546, NEU-2565): the synchronous pass over the users it
+called for, and collect over the cohort a batch held, once that cohort is
+finished. A fraction rather than a float so "exactly a fifth" is exactly a
+fifth: 3 of 15 is tolerated and 4 of 15 is not, with no rounding deciding the
+edge. Moved here from `jobs/weekly_recommendations.py`, which re-exports it.
+"""
 
 UNCHANGED = "unchanged"
 """`gate`'s verdict for a user whose payload hashes as their current set's does.

@@ -260,6 +260,16 @@ class SubmitResult:
         """False when the submit failed, or a delete of a provider file failed."""
         return not (self.submit_failed or self.delete_failed)
 
+    @property
+    def nobody_sent(self) -> bool:
+        """The walk sent nobody, so this week's cohort is empty and finished at submit.
+
+        Not when a batch was already open, which that batch's collect speaks for,
+        nor when the submit failed. NEU-2565: no collect will finish an empty
+        cohort, so the deadman hears about it from submit or not at all.
+        """
+        return not (self.already_open or self.submit_failed) and self.sent == 0
+
 
 async def submit(*, model: str, make_client: ClientFactory) -> SubmitResult:
     """Send this week's cohort as one batch (§5). The caller holds the advisory lock."""
@@ -421,16 +431,46 @@ class CollectResult:
     """Three rescue failures in a row stopped the rescue."""
     left_rescuable: int = 0
     """Requests still rescuable as collect ends: any makes the exit code 1 (S8)."""
+    cohort_finished: bool = False
+    """This run finished a cohort (NEU-2565): what the deadman's up ping hangs off.
+
+    A cohort is finished when its batch is closed, so no request is `pending`, and
+    none of its requests is rescuable (NEU-2563 §10). Only the run that takes it
+    there sets this: one that found nothing open and nothing rescuable finished
+    nothing, so a collect run again on a finished cohort pings nothing.
+    """
+    cohort_requests: int = 0
+    """How many requests the finished cohort held: every user its batch called for.
+
+    Superseded requests included, since each was sent. A payload that failed to
+    compile at submit is not here: submit's count is not stored (NEU-2565).
+    """
+    cohort_failed: int = 0
+    """How many of them ended `failed`, in the batch or in the rescue."""
+
+    @property
+    def too_many_failed(self) -> bool:
+        """A finished cohort in which more than `TOLERATED_FAILURE_FRACTION` failed.
+
+        The pass's rule (NEU-2546), counted over the cohort rather than over one
+        run: the requests the rescue settles in a later run count with the rest.
+        """
+        return (
+            self.cohort_finished
+            and self.cohort_failed > answer.TOLERATED_FAILURE_FRACTION * self.cohort_requests
+        )
 
     @property
     def ok(self) -> bool:
-        """False when a failure left work undone (§6.6), or a request is still rescuable (S8)."""
+        """False when a failure left work undone (§6.6), a request is still rescuable (S8),
+        or the cohort this run finished failed for more than a fifth of its users (NEU-2565)."""
         return not (
             self.read_failed
             or self.delete_failed
             or self.model_not_found
             or self.left_pending
             or self.left_rescuable
+            or self.too_many_failed
         )
 
 
@@ -449,6 +489,12 @@ async def collect(*, make_client: ClientFactory, settings: Settings) -> CollectR
 
     async with SessionLocal() as db:
         open_batch = await batches.find_with_status(db, batches.OPEN)
+        # The cohort this run can finish: the open batch, or else the one a
+        # rescue left unfinished. None when there is neither, and then this run
+        # finishes nothing, whatever it deletes.
+        cohort_id = (
+            open_batch.id if open_batch is not None else await batches.rescuable_batch_id(db)
+        )
     if open_batch is not None:
         await _collect_batch(open_batch, make_client, result)
 
@@ -474,6 +520,16 @@ async def collect(*, make_client: ClientFactory, settings: Settings) -> CollectR
         result.left_rescuable = await batches.count_rescuable(db)
         if open_batch is not None and (result.collected or result.states):
             result.states = Counter(await batches.count_states(db, batch_id=open_batch.id))
+        if cohort_id is not None and not result.left_rescuable:
+            # Every rescuable request belongs to one batch, so none left means
+            # none left in this cohort. A batch still `open` is not finished:
+            # still running, unreadable, or holding a `pending` request.
+            row = await db.get_one(RecommendationBatch, cohort_id)
+            if row.status == batches.COLLECTED:
+                counts = await batches.count_states(db, batch_id=cohort_id)
+                result.cohort_finished = True
+                result.cohort_requests = sum(counts.values())
+                result.cohort_failed = counts.get(batches.REQUEST_FAILED, 0)
 
     if result.model_not_found:
         # Reported once, as the pass reports it (NEU-2542), whichever side heard
@@ -768,7 +824,7 @@ async def _rescue(settings: Settings, model: str, result: CollectResult) -> None
                 settled[batches.REQUEST_FAILED] += 1
 
         # Passed in rather than returned, so the counts survive a pool that
-        # ends by raising a withdrawn model (NEU-2565 reads them).
+        # ends by raising a withdrawn model (the job's down ping reads them).
         pooled = synchronous.PoolResult()
         try:
             await synchronous.run_pool(

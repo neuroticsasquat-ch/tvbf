@@ -183,6 +183,17 @@ async def count_rescuable(db: AsyncSession) -> int:
     ).scalar_one()
 
 
+async def rescuable_batch_id(db: AsyncSession) -> UUID | None:
+    """The batch whose requests are rescuable, if any: the cohort a rescue would finish.
+
+    At most one batch has any, because recording a new batch clears the payloads
+    of every earlier batch's left-over rows (`clear_left_over_payloads`).
+    """
+    return (
+        await db.execute(select(RecommendationBatchRequest.batch_id).where(_IS_RESCUABLE).limit(1))
+    ).scalar_one_or_none()
+
+
 def is_rescuable(request: RecommendationBatchRequest) -> bool:
     """`_IS_RESCUABLE` for a row already loaded, as a rescue turn re-reads it."""
     return request.state in LEFT_FOR_THE_SYNCHRONOUS_SIDE and request.compiled_payload is not None

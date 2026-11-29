@@ -19,7 +19,8 @@ to the clock. The flow never computes a poll time and never reads the app's tabl
 
 Ported from ss.fm's `orchestration/flows/batch_wait.py` (NEU-2520), without its
 `blocked_by` branch (a collect that finds the lock held exits 0 and the chain goes
-on), its up pings (the run's state is collect's, and every ping is NEU-2565's), its
+on), its up pings (the run's state is collect's, and collect pings the deadman up
+when it finishes the cohort, NEU-2565), its
 down ping on a bad answer, and its hourly look (the look here is daily, so the chain
 schedules every successor itself). The missed-run rule is not applied: a run that
 starts hours late still runs. No retries: Prefect's delayed retry would sleep
@@ -113,8 +114,9 @@ def _ask(environ: Mapping[str, str]) -> tuple[State, Answer | None]:
     """Run `outstanding`: its state, and its answer when it exited 0 with one.
 
     A failed ask pings nothing from here. The command contract pings down only for a
-    timeout, a signal or the flow being stopped; whether a failed `outstanding` should
-    ping otherwise is NEU-2565's to decide.
+    timeout, a signal or the flow being stopped. Nothing else does (NEU-2565): the
+    monitor asks whether the week's sets were written, and a batch left unwatched says
+    so by its silence, since only the collect that finishes it pings up.
     """
     state, output = run_command_capturing(
         argv_for(OUTSTANDING_MODULE),
