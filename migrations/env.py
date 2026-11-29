@@ -1,8 +1,10 @@
 import asyncio
+import warnings
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import pool
+from sqlalchemy.exc import SAWarning
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -18,6 +20,18 @@ if config.config_file_name is not None:
 config.set_main_option("sqlalchemy.url", get_settings().database_url)
 
 target_metadata = Base.metadata
+
+
+# Autogenerate rebuilds a reflected expression index by passing its `dialect_options` back to
+# `Index()` as a keyword, which SQLAlchemy reads as an option of a dialect named "dialect" and
+# warns about. `uq_recommendation_batch_one_open` (NEU-2562), a partial unique index on
+# `(true)`, is the expression index that reaches it. The comparison itself is unaffected —
+# `alembic check` sees the model and the migration agree — so the warning is only noise.
+warnings.filterwarnings(
+    "ignore",
+    message="Can't validate argument 'dialect_options'",
+    category=SAWarning,
+)
 
 
 def include_name(name, type_, parent_names):
