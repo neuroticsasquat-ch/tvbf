@@ -380,7 +380,8 @@ src/tvbf/
     types.py           # `Prompt`, `LLMResponse` and the three-class error taxonomy the weekly pass dispatches on (NEU-1098), plus `LLMModelNotFound`, the request failure that is the deployment's rather than a user's (NEU-2542)
     registry.py        # the one provider and its base-URL constant; the model id is config, the base URL never is (NEU-1098)
     retry.py           # one retry policy: transient-status set, jitter, and a clamped `Retry-After` (NEU-1098)
-    client.py          # `complete_json` over an OpenAI-compatible endpoint, JSON mode always on (NEU-1098)
+    client.py          # `complete_json` over an OpenAI-compatible endpoint, JSON mode always on (NEU-1098); `read_completion`, the one read-back a batch line's body goes through too (NEU-2560)
+    batch.py           # `OpenAICompatBatchClient`: upload, create, state, download, delete_files on the batch API, same budget; no cancel, statuses are data, line failures are values (NEU-2560)
   recommendations/
     completion.py      # per (user, show) watched/aired counts, the derived percentage and the last watch (NEU-1102)
     taste.py           # the LIKED / NOT LIKED / INTERESTED tier rules: the rating override, the dead band, the 180-day clause, and the universe those are applied over (NEU-1103)

@@ -18,14 +18,22 @@ is not named for it — the same reasoning that named `catalog` for what it hold
 rather than where it came from. Nothing recommendation-specific lives here. This
 knows how to ask a model for JSON; the taste payload (M2), storage and resolution
 (M3) and the weekly pass (M4) are all elsewhere.
+
+`batch.py` (NEU-2560) asks the same question later, at the batch price: a file of
+one-user requests the provider answers within its window.
 """
 
+from tvbf.llm.batch import BATCH_FILE_EXPIRY_SECONDS as BATCH_FILE_EXPIRY_SECONDS
+from tvbf.llm.batch import OpenAICompatBatchClient as OpenAICompatBatchClient
 from tvbf.llm.client import SOURCE as SOURCE
 from tvbf.llm.client import OpenAICompatClient as OpenAICompatClient
 from tvbf.llm.registry import DEEPINFRA as DEEPINFRA
 from tvbf.llm.registry import base_url_for as base_url_for
 from tvbf.llm.retry import DEFAULT_RETRY_POLICY as DEFAULT_RETRY_POLICY
 from tvbf.llm.retry import RetryPolicy as RetryPolicy
+from tvbf.llm.types import BatchRequest as BatchRequest
+from tvbf.llm.types import BatchState as BatchState
+from tvbf.llm.types import BatchStatus as BatchStatus
 from tvbf.llm.types import LLMError as LLMError
 from tvbf.llm.types import LLMModelNotFound as LLMModelNotFound
 from tvbf.llm.types import LLMRequestFailed as LLMRequestFailed

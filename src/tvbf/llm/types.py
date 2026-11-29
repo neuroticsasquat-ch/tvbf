@@ -14,6 +14,7 @@ vocabulary the job talks in, and anything wire-shaped belongs in `client.py`.
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 
@@ -102,6 +103,13 @@ class LLMRequestFailed(LLMError):
     worth retrying (`retry.py`), so a failure that reaches the caller has
     survived the backoff curve; asking again immediately buys the same failure
     and spends a user's turn in the weekly pass on it.
+
+    **In a batch** (NEU-2560) it is also what a result line carrying an error is,
+    returned as a value by `OpenAICompatBatchClient.download`: that request went
+    unanswered. And it is what a control call raises when its 2xx answer could not
+    be read. That case keeps this class's rule for a reason: a `create` whose
+    answer was unreadable may still have started a batch, so it must not be sent
+    again.
     """
 
 
@@ -129,6 +137,11 @@ class LLMResponseInvalid(LLMError):
     **The job retries this exactly once**, against the same payload. Malformed
     model JSON is frequently a one-off and a second call costs a fraction of a
     cent; a second failure is recorded as a failed run for that user.
+
+    **In a batch** (NEU-2560) it arrives as a value in
+    `OpenAICompatBatchClient.download`'s result, never raised: one line whose
+    answer cannot be believed must not cost the other lines theirs. No batch
+    control call raises it.
     """
 
 
@@ -142,3 +155,79 @@ class UnsupportedPromptError(ValueError):
     a silently dropped field returns a well-formed answer to a question nobody
     asked.
     """
+
+
+@dataclass(frozen=True)
+class BatchRequest:
+    """One line of a batch's input file: one user's question (NEU-2560).
+
+    `custom_id` is opaque here. It is how a result line is matched back to its
+    request, and what it holds is the caller's decision (NEU-2562). One user per
+    request, as in a synchronous call: a batch changes when and at what price the
+    model answers, never what it is asked.
+    """
+
+    custom_id: str
+    prompt: Prompt
+
+
+class BatchStatus(StrEnum):
+    """The eight statuses DeepInfra documents for a batch (read 2026-11-28)."""
+
+    VALIDATING = "validating"
+    IN_PROGRESS = "in_progress"
+    FINALIZING = "finalizing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    CANCELLING = "cancelling"
+    CANCELLED = "cancelled"
+
+
+TERMINAL_BATCH_STATUSES = frozenset(
+    {BatchStatus.COMPLETED, BatchStatus.FAILED, BatchStatus.EXPIRED, BatchStatus.CANCELLED}
+)
+"""The statuses after which a batch writes nothing more, so its files can be read
+and deleted."""
+
+
+@dataclass(frozen=True)
+class BatchState:
+    """A batch as the provider last reported it (NEU-2560).
+
+    **Data, never an exception.** `failed`, `expired` and `cancelled` are states
+    the caller reads like `completed`: collect still has an expired batch's
+    answers to read and every batch's files to delete.
+
+    `status` is `None` for a status this module does not know, with
+    `raw_status` saying what it was. Such a batch is treated as still open, since
+    the 24-hour window ends it either way.
+
+    `error_codes` holds the provider's codes for a batch whose input failed
+    validation, never its messages, which could quote a request line.
+    """
+
+    id: str
+    status: BatchStatus | None
+    raw_status: str
+    input_file_id: str | None
+    output_file_id: str | None
+    error_file_id: str | None
+    total: int = 0
+    completed: int = 0
+    failed: int = 0
+    error_codes: tuple[str, ...] = ()
+
+    @property
+    def terminal(self) -> bool:
+        return self.status in TERMINAL_BATCH_STATUSES
+
+    @property
+    def file_ids(self) -> tuple[str, ...]:
+        """Every provider file this batch holds, input first. What `delete_files`
+        takes once the batch is terminal."""
+        return tuple(
+            file_id
+            for file_id in (self.input_file_id, self.output_file_id, self.error_file_id)
+            if file_id
+        )
