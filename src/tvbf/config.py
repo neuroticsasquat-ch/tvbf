@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # than at import, where it would take the whole process down.
     # Server-side only — nothing TMDB-shaped reaches the SPA.
     tmdb_read_access_token: str | None = Field(default=None, alias="TMDB_READ_ACCESS_TOKEN")
+    # In production this is ops' TMDB proxy, `http://tmdb-proxy:8000/3`, set in
+    # Coolify on the API and on the worker (NEU-2697). The default is TMDB
+    # itself, which is what localdev and CI use and what the rollback sets.
     tmdb_base_url: str = Field(default="https://api.themoviedb.org/3", alias="TMDB_BASE_URL")
     tmdb_image_base_url: str = Field(
         default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE_URL"

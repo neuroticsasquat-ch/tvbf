@@ -402,7 +402,7 @@ src/tvbf/
     cohort.py          # the batch: `submit`, `collect` (with its rescue, NEU-2563), `read_outstanding` and the `next_poll` grid; takes a batch-client factory, the tests' seam (NEU-2562)
     synchronous.py     # the synchronous side: chat client, `attempt`, the pass's `ask`, and the bounded pool both the pass and the rescue run through; `MAX_CONCURRENCY` and `CONSECUTIVE_FAILURE_LIMIT` (NEU-2563)
   tmdb/
-    client.py          # bearer-auth httpx client + shared TMDB budget + retry + append_to_response + /find + /search/tv + /tv/changes (NEU-1028, NEU-1035)
+    client.py          # bearer-auth httpx client + shared TMDB budget + retry + append_to_response + /find + /search/tv + /tv/changes (NEU-1028, NEU-1035); names itself to ops' TMDB proxy, prod's `TMDB_BASE_URL`, with `X-TMDB-Client: tvbf` (NEU-2697)
     export.py          # the daily id export: static gzipped JSONL, no auth, no rate-budget spend, truncation-checked (NEU-1034, NEU-1036); carries `(id, popularity)` per line and owns the plausibility floors both its readers consult (NEU-1172)
     ingest.py          # full-catalog pass: export diff -> speculative append -> season overflow -> upsert (NEU-1034); owns `mirror_series`, shared with the delta
     update.py          # daily delta: cursor-as-date -> ≤14-day windows -> paged /tv/changes -> full re-fetch (NEU-1035); runs the tombstone pass at the end
