@@ -21,6 +21,15 @@ oracle, which reads a handful of TV Maze endpoints without mirroring anything,
 and NEU-1099 added DeepInfra, which is not a catalog source at all — it is a
 model provider the weekly recommendations pass calls. A source is a ceiling to
 respect, not a thing we mirror.
+
+It then went the other way once. **TMDB has no bucket here since NEU-2700**:
+every TMDB call goes through ops' TMDB proxy (ops ADR-0012), which holds the
+one TMDB budget for every app on the account, so this app pacing itself inside
+it paced nothing. The `tmdb` registry entry and its row are gone (migration
+`c4f8a1d37e96`), and ADR-0006's amendment has the account. TV Maze and
+DeepInfra are what is registered. TMDB was also the only source that leased
+more than one token per lock, so `Budget.lease` has no caller above 1 today;
+the mechanism stays, tested, for the next upstream fast enough to need it.
 """
 
 import asyncio
@@ -105,8 +114,9 @@ class Bucket:
 
 
 # `catalog.rate_budget` is keyed by source name, so every registered bucket
-# names the same table and differs only in its key.
-TMDB_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="tmdb")
+# names the same table and differs only in its key. There is no TMDB bucket:
+# ops' TMDB proxy holds that budget (NEU-2700).
+#
 # The airdate oracle (NEU-1145), which is the only thing that calls TV Maze
 # since the mirror was retired. Free, keyless and unfunded, so the budget is
 # etiquette rather than an enforced ceiling — which is a reason to keep it, not
@@ -123,7 +133,6 @@ TVMAZE_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="tv
 DEEPINFRA_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="deepinfra")
 
 BUCKETS: dict[str, Bucket] = {
-    "tmdb": TMDB_BUCKET,
     "tvmaze": TVMAZE_BUCKET,
     "deepinfra": DEEPINFRA_BUCKET,
 }
@@ -206,17 +215,19 @@ class DatabaseRateLimiter:
     nobody is watching.
 
     **Leases blocks of `lease` tokens.** At TV Maze's 1.8 req/s a locked round
-    trip per request is free; at TMDB's 20 req/s it is 20 serialised
-    transactions per second through one row, roughly 20× the pressure this
-    design was validated at, on the component whose failure mode is lock
-    timeouts surfacing as job failures. Leasing ~25 tokens per locked
+    trip per request is free; at 20 req/s, which is what TMDB ran at here until
+    NEU-2700 moved its budget to ops' proxy, it is 20 serialised transactions
+    per second through one row, roughly 20× the pressure this design was
+    validated at, on the component whose failure mode is lock timeouts
+    surfacing as job failures. Leasing a window's worth of tokens per locked
     transaction cuts lock traffic to ~1/s and preserves the cross-process
     guarantee exactly, because the block is deducted atomically before any of it
     is spent. A process that dies mid-lease forfeits the unspent remainder,
     which errs slow — the direction `_take` already deliberately errs.
 
     `Budget.lease` of 1, the default, is the pre-NEU-1027 behaviour token for
-    token, which is what leaves TV Maze's calibration untouched.
+    token, which is what leaves TV Maze's calibration untouched. Every
+    registered source uses it today.
     """
 
     def __init__(
@@ -306,8 +317,8 @@ def build_limiter(bucket: Bucket, budget: Budget) -> Limiter:
 
     A seam, not indirection for its own sake: `tests/conftest.py` swaps this
     function for one returning the in-process `RateLimiter`, which is what keeps
-    ~50 client constructions across the unit suite off a database. The shared
-    bucket has its own integration tests.
+    the unit suite's client constructions off a database. The shared bucket has
+    its own integration tests.
     """
     return DatabaseRateLimiter(bucket, budget)
 

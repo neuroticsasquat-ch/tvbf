@@ -55,31 +55,24 @@ class Settings(BaseSettings):
     test_database_url: str | None = Field(default=None, alias="TEST_DATABASE_URL")
     admin_token: str = Field(..., alias="ADMIN_TOKEN")
 
-    # TMDB. The credential is the account's **API Read Access Token** (the long
-    # JWT), sent as `Authorization: Bearer` — never the `api_key` query
-    # parameter, which lands in access logs, proxy logs and any error report
-    # that echoes a URL. TMDB labels the bearer style "v4 auth"; it authenticates
-    # the v3 endpoints this app calls, and the v3 key is not interchangeable
-    # with it.
+    # TMDB, reached only through ops' TMDB proxy (ops ADR-0012; NEU-2697,
+    # NEU-2700). In production this is `http://tmdb-proxy:8000/3`, set in Coolify
+    # on the API and on the worker.
     #
-    # Optional rather than required: an app serving reads out of `catalog` needs
-    # no credential at all, and only the ingest and delta paths do. `TMDBClient`
-    # raises when it is missing, so the failure surfaces at the call site rather
-    # than at import, where it would take the whole process down.
+    # **Required, with no default, and that is the point.** A default naming
+    # TMDB itself would send a container that lost the variable straight to
+    # `api.themoviedb.org`, around the proxy's budget. Required, the same
+    # container refuses to start. localdev and CI name the proxy's address too
+    # (`docker-compose.yml`, `.github/ci/env`); nothing answers there unless a
+    # proxy is running, so a local TMDB call fails to connect.
+    #
+    # There is no TMDB credential setting and no TMDB rate setting. The proxy
+    # holds the one token and the one budget; this app holds neither.
     # Server-side only — nothing TMDB-shaped reaches the SPA.
-    tmdb_read_access_token: str | None = Field(default=None, alias="TMDB_READ_ACCESS_TOKEN")
-    # In production this is ops' TMDB proxy, `http://tmdb-proxy:8000/3`, set in
-    # Coolify on the API and on the worker (NEU-2697). The default is TMDB
-    # itself, which is what localdev and CI use and what the rollback sets.
-    tmdb_base_url: str = Field(default="https://api.themoviedb.org/3", alias="TMDB_BASE_URL")
+    tmdb_base_url: str = Field(..., alias="TMDB_BASE_URL")
     tmdb_image_base_url: str = Field(
         default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE_URL"
     )
-    # 20 req/s against a documented ceiling "somewhere in the 40 requests per
-    # second range" with a CDN-level 50/s. Half the ceiling is still 11× what
-    # TV Maze allowed, and no deadline needs more.
-    tmdb_rate_limit_requests: int = Field(default=20, alias="TMDB_RATE_LIMIT_REQUESTS")
-    tmdb_rate_limit_window_seconds: int = Field(default=1, alias="TMDB_RATE_LIMIT_WINDOW_SECONDS")
     tmdb_retry_max_attempts: int = Field(default=5, alias="TMDB_RETRY_MAX_ATTEMPTS")
 
     # TV Maze, which is not a mirror source any more (NEU-1050) and is read by
@@ -96,11 +89,11 @@ class Settings(BaseSettings):
     tvmaze_retry_max_attempts: int = Field(default=5, alias="TVMAZE_RETRY_MAX_ATTEMPTS")
 
     # DeepInfra, which serves the model the weekly recommendations pass asks
-    # for JSON (project spec §6). Optional rather than required for the
-    # reason the TMDB token is: an app serving reads needs no credential, and
-    # only the recommendations job does. `OpenAICompatClient` raises when either
-    # of these is missing, so the failure surfaces at the call site rather than
-    # at import, where it would take the whole process down.
+    # for JSON (project spec §6). Optional rather than required: an app serving
+    # reads needs no credential, and only the recommendations job does.
+    # `OpenAICompatClient` raises when either of these is missing, so the
+    # failure surfaces at the call site rather than at import, where it would
+    # take the whole process down.
     #
     # There is no `DEEPINFRA_BASE_URL`: a base URL is a property of the provider
     # rather than of a deployment, so it is a constant in `llm/registry.py`. The
@@ -241,10 +234,10 @@ class Settings(BaseSettings):
     # disagree are worth the startup check because the failure they prevent is
     # the one the ticket exists to close: protection silently absent in
     # production. Deriving the switch from the credential — the shape
-    # `TMDB_READ_ACCESS_TOKEN` and `DEEPINFRA_API_KEY` use — is right for those,
-    # where an absent credential disables a job that fails loudly at its call
-    # site; here it would mean a secret dropped from the Coolify UI turns signup
-    # protection off with nothing anywhere saying so.
+    # `DEEPINFRA_API_KEY` uses — is right there, where an absent credential
+    # disables a job that fails loudly at its call site; here it would mean a
+    # secret dropped from the Coolify UI turns signup protection off with
+    # nothing anywhere saying so.
     #
     # Off is the default, so tests and localdev need no network. **Nothing in
     # the repo turns it on** — prod sets it in the Coolify UI. There is no

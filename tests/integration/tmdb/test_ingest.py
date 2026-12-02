@@ -124,9 +124,6 @@ async def _run(session, series_ids, **kwargs):
     await session.commit()
     async with TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=200,
-        rate_window=1,
         retry_base_delay=0.01,
     ) as client:
         result = await run_catalog_ingest(

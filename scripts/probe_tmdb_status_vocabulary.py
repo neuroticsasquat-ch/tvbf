@@ -16,7 +16,7 @@ ride the request for free:
     does this, and it is why `tvmaze.season` carries no such constraint);
   - whether `in_production` genuinely carries information `status` does not.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_status_vocabulary.py
 
@@ -99,9 +99,6 @@ async def main() -> int:
 
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
         for ours in TVMAZE_STATUSES:

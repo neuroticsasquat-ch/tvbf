@@ -55,11 +55,10 @@ def _budget(rate_calls: int, rate_window: float) -> Budget:
     """This client's slice of the shared DeepInfra budget.
 
     Built here rather than inline at the construction site for the reason
-    `tmdb/client.py:_budget` and `airdates/client.py:_budget` are:
-    `get_rate_limiter` is `@cache`d on the literal call, so a second caller
-    writing the same numbers a different way would mint a second limiter and a
-    second lease against one row. One function is what keeps every caller's key
-    identical.
+    `airdates/client.py:_budget` is: `get_rate_limiter` is `@cache`d on the
+    literal call, so a second caller writing the same numbers a different way
+    would mint a second limiter and a second lease against one row. One function
+    is what keeps every caller's key identical.
 
     No lease, which is `Budget`'s default and the pre-NEU-1027 behaviour token
     for token. Leasing exists to cut lock traffic on a source hit tens of times
@@ -308,7 +307,7 @@ class OpenAICompatClient:
         # The rate arguments stay required even for a caller that supplies one,
         # so a construction site always states the budget it means rather than
         # inheriting one from whichever default happened to be written here —
-        # the same shape `TMDBClient` and `TVMazeOracleClient` take.
+        # the same shape `TVMazeOracleClient` takes.
         self._limiter = (
             limiter
             if limiter is not None

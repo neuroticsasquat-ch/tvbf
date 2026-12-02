@@ -57,15 +57,15 @@ _SHOW_PATH = re.compile(r"/shows/(\d+)")
 def _budget(rate_calls: int, rate_window: float) -> Budget:
     """This client's slice of the shared TV Maze budget.
 
-    Built here rather than inline at the construction site for the reason
-    `tmdb/client.py:_budget` is: `get_rate_limiter` is `@cache`d on the literal
-    call, so a second caller writing the same numbers a different way would mint
-    a second limiter and a second lease against one row. One function is what
-    keeps every caller's key identical.
+    Built here rather than inline at the construction site because
+    `get_rate_limiter` is `@cache`d on the literal call, so a second caller
+    writing the same numbers a different way would mint a second limiter and a
+    second lease against one row. One function is what keeps every caller's key
+    identical.
 
     No lease. At ~1.8 req/s a locked round trip per request is free, which is
     the calibration ADR-0006 was validated at and the reason `Budget.lease`
-    defaults to 1 — do not "unify" it upward with TMDB's 25.
+    defaults to 1 — do not raise it to match a faster source's.
     """
     return Budget(rate_calls, rate_window)
 

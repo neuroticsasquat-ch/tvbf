@@ -89,9 +89,6 @@ async def _seed_target(session, tmdb_id: int, name: str = "Target") -> int:
 async def _run(session, *, page_size: int = 2, **kwargs):
     async with TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=200,
-        rate_window=1,
         retry_base_delay=0.01,
     ) as client:
         return await backfill_recommendations(session, client, page_size=page_size, **kwargs)

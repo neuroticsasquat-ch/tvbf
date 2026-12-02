@@ -23,6 +23,7 @@ def _settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "DATABASE_URL": "postgresql+asyncpg://u:p@h/db",
         "ADMIN_TOKEN": "t",
+        "TMDB_BASE_URL": "http://tmdb-proxy:8000/3",
     }
     base.update(overrides)
     return Settings(**base)  # type: ignore[call-arg]

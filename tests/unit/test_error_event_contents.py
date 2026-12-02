@@ -47,7 +47,6 @@ SECRETS = {
     "ADMIN_TOKEN": "admin-token-canary-1111",
     "DEEPINFRA_API_KEY": "deepinfra-canary-2222",
     "VAPID_PRIVATE_KEY": "vapid-canary-3333",
-    "TMDB_READ_ACCESS_TOKEN": "tmdb-canary-4444",
     "RESEND_API_KEY": "resend-canary-5555",
     "LINEAR_API_KEY": "linear-canary-6666",
     "TURNSTILE_SECRET_KEY": "turnstile-canary-7777",

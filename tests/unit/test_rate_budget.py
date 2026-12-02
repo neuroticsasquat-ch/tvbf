@@ -11,7 +11,6 @@ import pytest
 from tvbf.rate_budget import (
     BUCKETS,
     DEEPINFRA_BUCKET,
-    TMDB_BUCKET,
     TVMAZE_BUCKET,
     Bucket,
     Budget,
@@ -22,7 +21,11 @@ from tvbf.rate_budget import (
 )
 
 LOGGER = "tvbf.rate_budget"
-TMDB_BUDGET = Budget(20, 1.0, lease=25)
+# A registered source, and a budget that leases a block. No registered source
+# leases one since TMDB left the registry (NEU-2700), so the pair is a fixture:
+# the mechanism is what these tests are about, not whose numbers they are.
+SOURCE = "tvmaze"
+LEASED_BUDGET = Budget(20, 1.0, lease=25)
 OTHER = "other"
 OTHER_BUDGET = Budget(18, 10.0)
 
@@ -31,8 +34,8 @@ OTHER_BUDGET = Budget(18, 10.0)
 def second_source(monkeypatch):
     """Register a second upstream for the duration of one test.
 
-    The registry holds TMDB and — since NEU-1145 re-registered it for the
-    airdate oracle — TV Maze, but every per-source property here (a bucket of
+    The registry holds TV Maze and DeepInfra (TMDB left it in NEU-2700, when
+    ops' proxy took that budget), but every per-source property here (a bucket of
     its own, a limiter of its own, no divergence warning across sources) is
     about what happens when a source is *added*. Registering a fixture source
     rather than leaning on whichever two happen to be live is what keeps these
@@ -74,14 +77,17 @@ async def test_rate_limiter_acquires_n_slots_at_once():
 def test_every_registered_source_names_a_distinct_bucket():
     """Two sources sharing a row would silently merge their ceilings.
 
-    TMDB fills the mirror; TV Maze is read by the airdate oracle alone
-    (NEU-1145) and fills nothing; DeepInfra is a model provider rather than a
-    catalog source at all (NEU-1099). They are separate ceilings precisely
-    because they are separate upstreams, and a shared row would let a nightly
-    oracle pass eat a multi-hour ingest's budget.
+    TV Maze is read by the airdate oracle alone (NEU-1145) and fills nothing;
+    DeepInfra is a model provider rather than a catalog source at all
+    (NEU-1099). They are separate ceilings precisely because they are separate
+    upstreams, and a shared row would let a nightly oracle pass eat the weekly
+    recommendations pass's budget.
+
+    **TMDB is not here, and must not come back** (NEU-2700): ops' TMDB proxy
+    holds that budget for every app on the account, so a bucket here would pace
+    this app inside it and nothing else.
     """
     assert BUCKETS == {
-        "tmdb": TMDB_BUCKET,
         "tvmaze": TVMAZE_BUCKET,
         "deepinfra": DEEPINFRA_BUCKET,
     }
@@ -98,12 +104,12 @@ def test_an_unregistered_source_raises():
     """Fail closed. A typo that silently got its own unshared bucket is exactly
     the overshoot the registry exists to prevent."""
     with pytest.raises(KeyError):
-        get_rate_limiter("tmbd", TMDB_BUDGET)
+        get_rate_limiter("tmbd", LEASED_BUDGET)
 
 
 def test_get_rate_limiter_returns_one_instance_per_budget():
-    assert get_rate_limiter("tmdb", TMDB_BUDGET) is get_rate_limiter("tmdb", TMDB_BUDGET)
-    assert get_rate_limiter("tmdb", TMDB_BUDGET) is not get_rate_limiter("tmdb", Budget(9, 10.0))
+    assert get_rate_limiter(SOURCE, LEASED_BUDGET) is get_rate_limiter(SOURCE, LEASED_BUDGET)
+    assert get_rate_limiter(SOURCE, LEASED_BUDGET) is not get_rate_limiter(SOURCE, Budget(9, 10.0))
 
 
 def test_one_budget_written_three_ways_is_one_limiter():
@@ -119,13 +125,13 @@ def test_one_budget_written_three_ways_is_one_limiter():
         Budget(20, 1.0, 1),
         Budget(20, 1.0, lease=1),
     )
-    limiters = {id(get_rate_limiter("tmdb", b)) for b in written_three_ways}
+    limiters = {id(get_rate_limiter(SOURCE, b)) for b in written_three_ways}
     assert len(limiters) == 1
 
 
 def test_each_source_gets_its_own_limiter(second_source):
     assert get_rate_limiter(second_source, OTHER_BUDGET) is not get_rate_limiter(
-        "tmdb", OTHER_BUDGET
+        SOURCE, OTHER_BUDGET
     )
 
 
@@ -137,15 +143,15 @@ def test_a_second_distinct_budget_for_one_source_warns(caplog):
     signal anyone gets.
     """
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        get_rate_limiter("tmdb", OTHER_BUDGET)
-        get_rate_limiter("tmdb", Budget(9, 10.0))
+        get_rate_limiter(SOURCE, OTHER_BUDGET)
+        get_rate_limiter(SOURCE, Budget(9, 10.0))
 
     warnings = [r for r in caplog.records if r.name == LOGGER]
     assert len(warnings) == 1
     message = warnings[0].getMessage()
     # The source and both budgets are named: the one just asked for, and the
     # one already held.
-    assert "tmdb" in message
+    assert SOURCE in message
     assert "9 per 10.0s" in message
     assert "Budget(calls=18, window_seconds=10.0, lease=1)" in message
 
@@ -153,8 +159,8 @@ def test_a_second_distinct_budget_for_one_source_warns(caplog):
 def test_a_lease_that_differs_alone_still_warns(caplog):
     """Same rate, different block size, is still two limiters and two leases."""
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        get_rate_limiter("tmdb", Budget(20, 1.0, lease=25))
-        get_rate_limiter("tmdb", Budget(20, 1.0, lease=5))
+        get_rate_limiter(SOURCE, Budget(20, 1.0, lease=25))
+        get_rate_limiter(SOURCE, Budget(20, 1.0, lease=5))
 
     assert len([r for r in caplog.records if r.name == LOGGER]) == 1
 
@@ -164,15 +170,15 @@ def test_two_sources_on_different_budgets_stay_quiet(caplog, second_source):
     another's, and warning about the difference would train the warning away."""
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         get_rate_limiter(second_source, OTHER_BUDGET)
-        get_rate_limiter("tmdb", TMDB_BUDGET)
+        get_rate_limiter(SOURCE, LEASED_BUDGET)
 
     assert [r for r in caplog.records if r.name == LOGGER] == []
 
 
 def test_one_budget_asked_for_repeatedly_stays_quiet(caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        first = get_rate_limiter("tmdb", TMDB_BUDGET)
-        second = get_rate_limiter("tmdb", TMDB_BUDGET)
+        first = get_rate_limiter(SOURCE, LEASED_BUDGET)
+        second = get_rate_limiter(SOURCE, LEASED_BUDGET)
 
     assert first is second
     assert [r for r in caplog.records if r.name == LOGGER] == []
@@ -181,11 +187,11 @@ def test_one_budget_asked_for_repeatedly_stays_quiet(caplog):
 def test_reset_rate_limiters_clears_the_seen_budgets(caplog):
     """Without clearing `_seen_budgets`, the warning would fire on whichever
     test happened to ask for a different budget next."""
-    get_rate_limiter("tmdb", OTHER_BUDGET)
+    get_rate_limiter(SOURCE, OTHER_BUDGET)
     reset_rate_limiters()
 
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        get_rate_limiter("tmdb", Budget(9, 10.0))
+        get_rate_limiter(SOURCE, Budget(9, 10.0))
 
     assert [r for r in caplog.records if r.name == LOGGER] == []
     assert get_rate_limiter.cache_info().currsize == 1
@@ -198,6 +204,6 @@ def test_a_lease_smaller_than_one_token_is_rejected():
 
 
 async def test_acquiring_fewer_than_one_token_is_rejected():
-    limiter = DatabaseRateLimiter(TMDB_BUCKET, Budget(20, 1.0))
+    limiter = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(20, 1.0))
     with pytest.raises(ValueError):
         await limiter.acquire(0)

@@ -13,13 +13,13 @@ Three things follow from it being a file, and each one is why this module is not
 a method on `TMDBClient`.
 
 **It costs no rate budget.** `files.tmdb.org` is a static host, not the API, so a
-request here must not spend a token from the shared TMDB bucket — the whole
-catalog list arrives for one download that the ingest's ~3.2-hour estimate does
-not have to account for.
+request here does not go through ops' TMDB proxy and spends none of the TMDB
+budget the proxy holds — the whole catalog list arrives for one download that
+the ingest's ~3.2-hour estimate does not have to account for.
 
-**It carries no credential.** The file is public. Sending the bearer token to a
-host that does not need it widens where that token can leak for no gain, so this
-module builds its own client rather than borrowing the authenticated one.
+**It carries no credential.** The file is public, and this app holds no TMDB
+credential anyway (NEU-2700). The module builds its own client rather than
+borrowing `TMDBClient`'s, which names itself to the proxy.
 
 **Today's file may not exist yet.** "By 08:00 UTC" is a deadline, not a
 guarantee, and a run triggered at 07:00 would otherwise fail on a 403 from a key

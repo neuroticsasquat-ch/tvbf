@@ -72,9 +72,6 @@ async def _run(session, *, today: date = TODAY, export_ids=(), export_entries=No
     await session.commit()
     async with TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=200,
-        rate_window=1,
         retry_base_delay=0.01,
     ) as client:
         result = await run_catalog_update(
@@ -218,7 +215,7 @@ async def test_a_single_day_past_the_page_cap_fails_the_run(session):
 async def test_the_job_wrapper_marks_an_unrepresentable_window_failed(session, monkeypatch):
     """The exit code has to reflect it: a delta that could not read a day must
     not report success to the scheduler."""
-    monkeypatch.setenv("TMDB_READ_ACCESS_TOKEN", "eyJ-not-a-real-token")
+    monkeypatch.setenv("TMDB_BASE_URL", BASE)
     get_settings.cache_clear()
     # Relative to the real clock: the job resolves `today` itself.
     await _seed_cursor(session, datetime.now(UTC).date() - timedelta(days=1))

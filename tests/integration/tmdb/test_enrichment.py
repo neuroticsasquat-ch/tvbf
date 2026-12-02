@@ -30,9 +30,6 @@ BASE = "https://api.themoviedb.org/3"
 def _client() -> TMDBClient:
     return TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=20,
-        rate_window=1,
     )
 
 

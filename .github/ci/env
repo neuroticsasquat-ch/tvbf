@@ -5,4 +5,7 @@
 DATABASE_URL=postgresql+asyncpg://root:root@localhost:5432/tvbf
 TEST_DATABASE_URL=postgresql+asyncpg://root:root@localhost:5432/tvbf_test
 ADMIN_TOKEN=test-admin-token
+# Required, with no default in config.py (NEU-2700). The suite mocks every TMDB call, so nothing
+# is ever sent to this address.
+TMDB_BASE_URL=http://tmdb-proxy:8000/3
 CORS_ALLOWED_ORIGINS=https://app.tvbf.localhost

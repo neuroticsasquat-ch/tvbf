@@ -27,7 +27,7 @@ omits any of them decides whether the writer skips a row or aborts a show. The
 show-level answer (`probe_tmdb_credit_shapes.py` Q3) does not carry over — a
 guest star is a different payload from a `roles[]` entry.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_episode_credits_append.py
 
@@ -80,9 +80,6 @@ async def main() -> int:
     settings = get_settings()
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
         for series_id, label in PROBE_SERIES.items():

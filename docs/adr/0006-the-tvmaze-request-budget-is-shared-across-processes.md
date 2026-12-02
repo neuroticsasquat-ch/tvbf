@@ -1,6 +1,6 @@
 # ADR-0006: The TV Maze request budget is shared across processes
 
-**Status:** accepted (NEU-1008), amended by NEU-1027
+**Status:** accepted (NEU-1008), amended by NEU-1027 and by NEU-2700
 **Amends:** the process-wide limiter established by NEU-955
 
 ## Context
@@ -139,3 +139,56 @@ row lock — the transaction is long committed before anything sleeps — and it
 costs no throughput, because everyone queued is contending for the same budget
 anyway. It does mean a waiter blocks a caller the leased remainder could have
 served, which errs slow.
+
+## Amendment (NEU-2700): TMDB's budget lives in ops' TMDB proxy
+
+**TMDB has no bucket here any more.** tvbf and backlotter share one TMDB account
+and one outbound IP, so TMDB limits them as one consumer, and a bucket in this
+app's Postgres could only ever see this app. ops ADR-0012 puts the one TMDB
+budget in **tmdb-proxy**, the only path from the VM to `api.themoviedb.org/3`:
+30 requests per second, at most 16 concurrent, two lanes, callers taking turns
+(ops `docs/specs/ops-tmdb-proxy-project-spec.md`). NEU-2697 pointed this app's
+client at it. With every TMDB call going through the proxy, this app's own
+limiter capped it at 20 req/s inside the proxy's 30 and did nothing else, so
+NEU-2700 deleted it:
+
+- `TMDBClient` builds no limiter and takes no `limiter=`.
+- The `tmdb` entry left `rate_budget.BUCKETS`, and migration `c4f8a1d37e96`
+  deleted its row from `catalog.rate_budget`.
+- `TMDB_RATE_LIMIT_REQUESTS` and `TMDB_RATE_LIMIT_WINDOW_SECONDS` are gone.
+- So is the credential. `TMDB_READ_ACCESS_TOKEN` was a second copy of a token
+  the proxy holds; the client sends no `Authorization` header and the proxy
+  adds its own. `TMDB_BASE_URL` is required, with no default naming TMDB, so a
+  container without it refuses to start instead of going around the proxy.
+
+**Everything this ADR decided still holds for the budgets that stay**: TV Maze's
+(the airdate oracle, NEU-1145) and DeepInfra's (NEU-1099), both rows of
+`catalog.rate_budget`, both `lease=1`. The cross-process problem is the same
+one, solved in a different place for TMDB: a budget has to live where every
+caller it binds can see it. For two processes of one app that is the app's
+database. For two apps it is a service in front of the upstream.
+
+**Block leasing has no caller now.** The first amendment added it for TMDB's
+rate. In the code the lease was one window's worth, `max(1, calls)`, so 20
+(some docs said 25; a lease above capacity is short-granted, so 25 would have
+behaved as 20). No registered source runs fast enough to need it. The mechanism
+and its tests stay: deleting it would be a second change, and it is what the
+next fast upstream that belongs to this app alone would use.
+
+**What the client keeps is its answer to a 429.** The proxy makes an over-budget
+request wait, for up to 20 s, and answers 429 with an integer `Retry-After` only
+past that. `TMDBClient` waits a 429 out without spending its retry attempts,
+honouring `Retry-After` and falling back to an exponential backoff capped at
+60 s when the header is missing or unparseable. That is the whole of this app's
+part in TMDB's pacing.
+
+*Rejected:* keeping the limiter as a second line of defence. It defends
+nothing the proxy does not, it holds this app to 20 of the proxy's 30 requests
+per second for no reason, and it keeps a row, two settings and a lease calculation that every reader has to
+understand before learning they do not matter.
+
+*Rejected:* keeping the credential so that `TMDB_BASE_URL` alone could switch
+the app back to TMDB. That was step 1's rollback, on purpose (ops spec,
+decision 14). It is also a standing way around the budget, and a second place
+the token has to be rotated. After this amendment the rollback is a code
+revert.

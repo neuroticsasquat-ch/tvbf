@@ -15,15 +15,15 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tvbf.airdates.client import TVMazeOracleClient
 from tvbf.rate_budget import (
     BUCKETS,
-    TMDB_BUCKET,
+    TVMAZE_BUCKET,
     Bucket,
     Budget,
     DatabaseRateLimiter,
     RateLimiter,
 )
-from tvbf.tmdb.client import TMDBClient
 
 # Every registered bucket, so a new upstream cannot be added without these
 # properties being asserted for it too.
@@ -79,16 +79,16 @@ async def test_two_limiters_share_one_budget(bucket, factory, empty_buckets):
 async def test_separate_sources_do_not_share_a_budget(factory, empty_buckets):
     """Each upstream's ceiling is its own.
 
-    TMDB is the only registered source since NEU-1050 retired TV Maze, so the
-    second source here is a bucket built for this test — the property has to
-    keep holding for whichever upstream is added next, and a registry of one
-    cannot assert it. A bucket keyed by source that nonetheless throttled every
-    source together would silently cost the newcomer its rate.
+    The second source here is a bucket built for this test rather than another
+    registered one — the property has to keep holding for whichever upstream is
+    added next, whatever the registry holds today. A bucket keyed by source that
+    nonetheless throttled every source together would silently cost the
+    newcomer its rate.
     """
     other = Bucket(table="catalog.rate_budget", key_column="source", key="other")
 
-    tmdb = DatabaseRateLimiter(TMDB_BUCKET, Budget(1, 10.0), session_factory=factory)
-    await tmdb.acquire()  # drains the TMDB bucket for the next 10 seconds
+    tvmaze = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(1, 10.0), session_factory=factory)
+    await tvmaze.acquire()  # drains the TV Maze bucket for the next 10 seconds
 
     second = DatabaseRateLimiter(other, Budget(1, 10.0), session_factory=factory)
     start = time.monotonic()
@@ -186,20 +186,20 @@ async def test_a_lease_is_deducted_before_any_of_it_is_spent(factory, empty_buck
 
     One locked transaction deducts the block; the tokens are then spent locally
     with no further lock traffic, which is what takes ~20 serialised
-    transactions per second down to ~1 at TMDB's rate. If the block were
+    transactions per second down to ~1 at 20 req/s. If the block were
     deducted as it was spent instead, another process would see tokens that are
     already committed elsewhere.
     """
-    limiter = DatabaseRateLimiter(TMDB_BUCKET, Budget(10, 10.0, lease=5), session_factory=factory)
+    limiter = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(10, 10.0, lease=5), session_factory=factory)
 
     await limiter.acquire()
-    assert await _tokens(empty_buckets, TMDB_BUCKET) == 5.0, (
+    assert await _tokens(empty_buckets, TVMAZE_BUCKET) == 5.0, (
         "the first acquisition did not deduct the whole block"
     )
 
     for _ in range(4):
         await limiter.acquire()
-    assert await _tokens(empty_buckets, TMDB_BUCKET) == 5.0, (
+    assert await _tokens(empty_buckets, TVMAZE_BUCKET) == 5.0, (
         "spending the leased block went back to the row — the lease is not being held"
     )
 
@@ -216,12 +216,12 @@ async def test_an_abandoned_lease_does_not_over_issue(factory, empty_buckets):
     process would see, and what it sees is a bucket four tokens lighter.
     """
     doomed = DatabaseRateLimiter(  # 1/sec
-        TMDB_BUCKET, Budget(6, 6.0, lease=5), session_factory=factory
+        TVMAZE_BUCKET, Budget(6, 6.0, lease=5), session_factory=factory
     )
     await doomed.acquire()  # leases 5, spends 1, holds 4 it will never spend
 
-    survivor = DatabaseRateLimiter(TMDB_BUCKET, Budget(6, 6.0), session_factory=factory)
-    assert await _tokens(empty_buckets, TMDB_BUCKET) == 1.0, (
+    survivor = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(6, 6.0), session_factory=factory)
+    assert await _tokens(empty_buckets, TVMAZE_BUCKET) == 1.0, (
         "the abandoned block is still in the row — it was never deducted"
     )
     await survivor.acquire()  # the single token the abandoned lease left behind
@@ -241,14 +241,14 @@ async def test_a_block_larger_than_the_bucket_holds_is_granted_short(factory, em
     processes drain exactly what this one could have used, and a lease larger
     than capacity would never be grantable at all.
     """
-    limiter = DatabaseRateLimiter(TMDB_BUCKET, Budget(3, 0.3, lease=25), session_factory=factory)
+    limiter = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(3, 0.3, lease=25), session_factory=factory)
 
     start = time.monotonic()
     await limiter.acquire()
     elapsed = time.monotonic() - start
 
     assert elapsed < 0.2, f"a lease of 25 against a capacity-3 bucket waited {elapsed:.2f}s"
-    assert await _tokens(empty_buckets, TMDB_BUCKET) == 0.0
+    assert await _tokens(empty_buckets, TVMAZE_BUCKET) == 0.0
 
 
 @ALL_BUCKETS
@@ -268,19 +268,18 @@ async def test_an_unreachable_bucket_raises_rather_than_proceeding(bucket, empty
 @respx.mock
 async def test_an_injected_limiter_bypasses_the_bucket_entirely(empty_buckets):
     """`limiter=` is what keeps the unit suite off a database. Keep it working."""
-    respx.get("https://api.themoviedb.org/3/tv/1").mock(
-        return_value=httpx.Response(200, json={"id": 1, "name": "Alpha"})
+    respx.get("https://api.tvmaze.com/shows/1/episodes").mock(
+        return_value=httpx.Response(200, json=[])
     )
-    async with TMDBClient(
-        base_url="https://api.themoviedb.org/3",
-        read_access_token="token",
+    async with TVMazeOracleClient(
+        base_url="https://api.tvmaze.com",
         rate_calls=2,
         rate_window=1,
         limiter=RateLimiter(calls=2, window_seconds=1),
     ) as client:
-        await client.get_tv_series(1, append=[])
+        await client.get_show_episodes(1)
 
     rows = (
-        await empty_buckets.execute(text(f"SELECT COUNT(*) FROM {TMDB_BUCKET.table}"))
+        await empty_buckets.execute(text(f"SELECT COUNT(*) FROM {TVMAZE_BUCKET.table}"))
     ).scalar_one()
     assert rows == 0, "an injected limiter touched the shared bucket"
