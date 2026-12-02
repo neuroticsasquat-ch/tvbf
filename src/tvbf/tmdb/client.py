@@ -19,6 +19,14 @@ there. See `_budget` below.
 seasons on the series request, so a field costs a column rather than a
 multi-hour pass. The cap on that is the one number in this module worth
 measuring rather than assuming — see `APPEND_TO_RESPONSE_LIMIT`.
+
+**The base URL may be the TMDB proxy** (NEU-2697). In production
+`TMDB_BASE_URL` is `http://tmdb-proxy:8000/3`, ops' shared proxy, which spends
+one TMDB budget across every app that calls it. This client names itself to the
+proxy with `X-TMDB-Client` (see `CALLER`) and otherwise changes nothing: it
+keeps sending the token, which the proxy replaces with its own, and keeps its
+limiter, which holds it to 20 req/s inside the proxy's 30. Removing those two
+is the proxy project's second step, after a week through the proxy.
 """
 
 import asyncio
@@ -58,6 +66,19 @@ def _budget(rate_calls: int, rate_window: float) -> Budget:
     """
     return Budget(rate_calls, rate_window, lease=max(1, rate_calls))
 
+
+# Who this app is to the TMDB proxy (ops `docs/specs/ops-tmdb-proxy-project-spec.md`,
+# NEU-2697), sent as `X-TMDB-Client` on every request. The proxy shares one TMDB
+# budget between the apps and keeps each caller's share fair, so it answers 400
+# to a request that does not name one of `ALLOWED_CLIENTS`. TMDB defines no such
+# header, so the same client can be pointed back at `api.themoviedb.org` and
+# `TMDB_BASE_URL` alone is the rollback. That TMDB ignores it is expected of
+# any API and was not measured when this was written.
+#
+# There is no `X-TMDB-Priority` beside it. The proxy's lanes are `interactive`
+# and `bulk`, it defaults to `bulk`, and every TMDB call this app makes is a
+# background job.
+CALLER = "tvbf"
 
 # Ceiling on a backoff this client computes for itself. An upstream-supplied
 # `Retry-After` is honoured in full — TMDB knows how long it wants to be left
@@ -263,12 +284,18 @@ class TMDBClient:
         self._retry_base = retry_base_delay
         # On the client, not per request: a header set once cannot be forgotten
         # at a call site, and there is no code path that could put the token in
-        # a URL because no code path builds one.
+        # a URL because no code path builds one. The same goes for the caller's
+        # name, which the proxy refuses a request without.
+        #
+        # The token is still sent when the base URL is the proxy (NEU-2697): the
+        # proxy replaces it with its own, and sending it is what makes the base
+        # URL alone the switch back.
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={
                 "Authorization": f"Bearer {read_access_token}",
                 "Accept": "application/json",
+                "X-TMDB-Client": CALLER,
             },
             limits=httpx.Limits(max_connections=_MAX_CONNECTIONS),
         )

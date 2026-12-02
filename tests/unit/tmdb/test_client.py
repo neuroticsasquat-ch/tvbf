@@ -1,3 +1,5 @@
+import inspect
+from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 
 import httpx
@@ -69,6 +71,63 @@ def test_a_missing_token_raises_at_construction():
         _client(read_access_token=None)
     with pytest.raises(ValueError, match="TMDB_READ_ACCESS_TOKEN"):
         _client(read_access_token="")
+
+
+# --- the proxy's caller header ----------------------------------------------
+
+# One call per request method. `test_the_request_table_names_every_request_method`
+# fails when the client grows a method this table lacks, so "every request" in
+# the test below stays true.
+_EVERY_REQUEST: dict[str, Callable[[TMDBClient], Awaitable[dict]]] = {
+    "get_configuration": lambda c: c.get_configuration(),
+    "get_tv_series": lambda c: c.get_tv_series(1396),
+    "get_tv_season": lambda c: c.get_tv_season(1396, 1, append=("credits",)),
+    "find_by_external_id": lambda c: c.find_by_external_id("tt0903747", "imdb_id"),
+    "search_tv": lambda c: c.search_tv("Breaking Bad"),
+    "get_tv_changes": lambda c: c.get_tv_changes(start=date(2026, 8, 1), end=date(2026, 8, 2)),
+    "get_trending_tv": lambda c: c.get_trending_tv(window="week"),
+}
+
+
+def test_the_request_table_names_every_request_method():
+    public = {
+        name
+        for name, member in vars(TMDBClient).items()
+        if inspect.iscoroutinefunction(member) and not name.startswith("_")
+    }
+    assert public == set(_EVERY_REQUEST)
+
+
+@respx.mock
+async def test_every_request_names_tvbf_as_the_caller():
+    """The TMDB proxy requires `X-TMDB-Client` and answers 400 without it (NEU-2697).
+
+    No `X-TMDB-Priority`: every tvbf call is a background job, and the proxy's
+    default lane is bulk.
+    """
+    respx.route(host="api.themoviedb.org").mock(return_value=httpx.Response(200, json={}))
+    async with _client() as c:
+        for request in _EVERY_REQUEST.values():
+            await request(c)
+
+    assert len(respx.calls) == len(_EVERY_REQUEST)
+    for call in respx.calls:
+        assert call.request.headers["X-TMDB-Client"] == "tvbf"
+        assert "X-TMDB-Priority" not in call.request.headers
+
+
+@respx.mock
+async def test_a_retried_request_still_names_the_caller():
+    respx.get(f"{BASE}/tv/1396").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "0"}),
+            httpx.Response(200, json={"id": 1396}),
+        ]
+    )
+    async with _client() as c:
+        await c.get_tv_series(1396)
+
+    assert [call.request.headers["X-TMDB-Client"] for call in respx.calls] == ["tvbf", "tvbf"]
 
 
 # --- the shared budget ------------------------------------------------------
