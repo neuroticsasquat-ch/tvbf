@@ -20,7 +20,7 @@ documentation:
 4. **What are the exact key sets?** Same discipline as the other probes here —
    the inventory in the audit is a measurement, not a recollection.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_credit_shapes.py
 
@@ -71,9 +71,6 @@ async def main() -> int:
     settings = get_settings()
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
         for series_id, label in PROBE_SERIES.items():

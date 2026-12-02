@@ -141,9 +141,6 @@ async def _mirror(
 async def _run(session, **kwargs):
     async with TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=200,
-        rate_window=1,
         retry_base_delay=0.01,
     ) as client:
         return await backfill_season_credits(session, client, page_size=2, **kwargs)

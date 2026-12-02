@@ -46,9 +46,6 @@ async def _mirror(session, kind: str, payload: dict):
         respx.get(f"{BASE}/tv/{TMDB_ID}").mock(return_value=httpx.Response(200, json=payload))
         async with TMDBClient(
             base_url=BASE,
-            read_access_token="eyJ-not-a-real-token",
-            rate_calls=200,
-            rate_window=1,
             retry_base_delay=0.01,
         ) as client:
             result = await mirror_series(

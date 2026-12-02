@@ -29,7 +29,7 @@ So the questions, in the spec's numbering:
 The standalone `/season/{n}/credits` response is the reference every other
 answer is compared with, because it is the endpoint TMDB documents for this.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_season_credits.py
 
@@ -86,9 +86,6 @@ async def main() -> int:
     settings = get_settings()
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
         for series_id, (label, seasons) in PROBE_SERIES.items():

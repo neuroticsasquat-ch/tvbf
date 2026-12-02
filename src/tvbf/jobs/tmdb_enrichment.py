@@ -54,9 +54,6 @@ async def run_enrichment(limit: int | None) -> EnrichmentResult:
         SessionLocal() as session,
         TMDBClient(
             base_url=settings.tmdb_base_url,
-            read_access_token=settings.tmdb_read_access_token,
-            rate_calls=settings.tmdb_rate_limit_requests,
-            rate_window=settings.tmdb_rate_limit_window_seconds,
             retry_max_attempts=settings.tmdb_retry_max_attempts,
         ) as client,
     ):

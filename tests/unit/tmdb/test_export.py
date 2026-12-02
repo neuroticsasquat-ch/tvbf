@@ -201,8 +201,7 @@ def test_a_content_encoded_body_is_not_mistaken_for_a_short_one():
 
 @respx.mock
 async def test_the_request_carries_no_credential():
-    """Public static host. Sending the bearer token here widens where it can
-    leak for nothing in return."""
+    """Public static host: it needs no credential, and this app holds none."""
     respx.get(f"{BASE}/tv_series_ids_08_10_2026.json.gz").mock(
         return_value=httpx.Response(200, content=_gz({"id": 7}))
     )

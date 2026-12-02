@@ -90,9 +90,6 @@ async def _run(session, **kwargs):
 
     async with TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=200,
-        rate_window=1,
         retry_base_delay=0.01,
     ) as client:
         result = await run_trending_snapshot(
@@ -354,7 +351,6 @@ async def test_an_upstream_crash_finalizes_the_run_failed(session, monkeypatch):
         get_settings().model_copy(
             update={
                 "tmdb_base_url": BASE,
-                "tmdb_read_access_token": "eyJ-not-a-real-token",
                 "tmdb_retry_max_attempts": 1,
             }
         ),

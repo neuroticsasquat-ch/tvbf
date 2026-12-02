@@ -83,9 +83,6 @@ async def _match_method(session, show_id: int) -> tuple[int | None, str | None]:
 def _client(*, retry_max_attempts: int = 5) -> TMDBClient:
     return TMDBClient(
         base_url=BASE,
-        read_access_token="eyJ-not-a-real-token",
-        rate_calls=20,
-        rate_window=1,
         retry_max_attempts=retry_max_attempts,
     )
 

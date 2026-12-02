@@ -23,25 +23,16 @@ def test_settings_has_sensible_defaults(monkeypatch):
         "COOKIE_SECURE",
         "COOKIE_DOMAIN",
         "SESSION_TTL_DAYS",
-        "TMDB_BASE_URL",
         "TMDB_IMAGE_BASE_URL",
-        "TMDB_READ_ACCESS_TOKEN",
-        "TMDB_RATE_LIMIT_REQUESTS",
-        "TMDB_RATE_LIMIT_WINDOW_SECONDS",
         "DEEPINFRA_RATE_LIMIT_REQUESTS",
         "DEEPINFRA_RATE_LIMIT_WINDOW_SECONDS",
     ):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TMDB_BASE_URL", "http://tmdb-proxy:8000/3")
     s = Settings()  # type: ignore[call-arg]
-    assert s.tmdb_base_url == "https://api.themoviedb.org/3"
+    assert s.tmdb_base_url == "http://tmdb-proxy:8000/3"
     assert s.tmdb_image_base_url == "https://image.tmdb.org/t/p"
-    # 20 req/s: half TMDB's documented ~40–50/s ceiling.
-    assert s.tmdb_rate_limit_requests == 20
-    assert s.tmdb_rate_limit_window_seconds == 1
     assert s.tmdb_retry_max_attempts == 5
-    # Optional on purpose — an app serving reads out of `catalog` needs no
-    # credential. TMDBClient raises when it is missing.
-    assert s.tmdb_read_access_token is None
     # Ours rather than the provider's, and deliberately far above a workload of
     # one call per changed user per week (NEU-1099).
     assert s.deepinfra_rate_limit_requests == 5
@@ -71,6 +62,24 @@ def test_settings_requires_admin_token(monkeypatch):
     monkeypatch.delenv("ADMIN_TOKEN", raising=False)
     with pytest.raises(ValidationError):
         Settings()  # type: ignore[call-arg]
+
+
+def test_settings_requires_tmdb_base_url(monkeypatch):
+    """No default, so a container that lost the variable refuses to start
+    instead of calling TMDB around the proxy (NEU-2700)."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://a:b@c:5432/d")
+    monkeypatch.setenv("ADMIN_TOKEN", "xxx")
+    monkeypatch.delenv("TMDB_BASE_URL", raising=False)
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()  # type: ignore[call-arg]
+    assert [error["loc"] for error in excinfo.value.errors()] == [("TMDB_BASE_URL",)]
+
+
+def test_settings_holds_no_tmdb_credential_and_no_tmdb_rate():
+    """The proxy holds the one token and the one budget (NEU-2700). A field
+    here would be a second copy of either."""
+    tmdb_fields = {name for name in Settings.model_fields if name.startswith("tmdb_")}
+    assert tmdb_fields == {"tmdb_base_url", "tmdb_image_base_url", "tmdb_retry_max_attempts"}
 
 
 def test_settings_session_overrides_from_env(monkeypatch):

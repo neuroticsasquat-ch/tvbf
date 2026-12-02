@@ -15,7 +15,7 @@ shows completing in one request:
    guessing `1..9` wins on shows with exactly nine numbered seasons. The
    distribution decides, and only one of the two is common.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_season_speculation.py
 
@@ -116,9 +116,6 @@ async def main() -> int:
     print(f"id export: {len(ids)} series\n")
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
         await client.get_configuration()

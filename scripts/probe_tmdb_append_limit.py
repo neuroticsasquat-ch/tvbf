@@ -5,7 +5,7 @@ project's ~3.2-hour full-pass estimate rests on that number, so it gets measured
 rather than trusted: how many entries come back, and whether the excess errors or
 is dropped silently. The answer sizes milestone 3.
 
-Run inside the container, with `TMDB_READ_ACCESS_TOKEN` set:
+Run inside a container that can reach the TMDB proxy (`TMDB_BASE_URL`):
 
     docker compose exec tvbf-backend python scripts/probe_tmdb_append_limit.py
 
@@ -52,14 +52,11 @@ async def main() -> int:
     settings = get_settings()
     async with TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     ) as client:
-        # Prove the credential first: a 401 here is a config problem, not a cap.
+        # Prove the path first: a 401 here is the proxy's token, not a cap.
         await client.get_configuration()
-        print("auth: OK (bearer token accepted)\n")
+        print("auth: OK (TMDB accepted the proxy's token)\n")
 
         largest_ok = 0
         first_rejected = None

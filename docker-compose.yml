@@ -23,6 +23,12 @@ services:
       DATABASE_URL: "${DATABASE_URL:-postgresql+asyncpg://root:root@tbc_postgresql_db:5432/tvbf}"
       TEST_DATABASE_URL: "${TEST_DATABASE_URL:-postgresql+asyncpg://root:root@tbc_postgresql_db:5432/tvbf_test}"
       ADMIN_TOKEN: "${ADMIN_TOKEN:-dev-secret-change-me}"
+      # Required by config.py, with no default there (NEU-2700): every TMDB call
+      # goes through ops' TMDB proxy, which holds the one credential. This is the
+      # proxy's address in production. Nothing answers at it in local dev unless
+      # a proxy is running on the `proxy` network under that name, so a local
+      # TMDB job fails to connect; the app itself serves out of `catalog`.
+      TMDB_BASE_URL: "${TMDB_BASE_URL:-http://tmdb-proxy:8000/3}"
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-https://app.tvbf.localhost}"
       COOKIE_DOMAIN: "${COOKIE_DOMAIN:-.tvbf.localhost}"
       # The pyright wrapper fetches Node through nodeenv on first run in a new

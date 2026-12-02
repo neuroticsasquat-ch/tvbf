@@ -277,7 +277,7 @@ tasks:
     desc: 'Report every user-touched show awaiting a human verdict, as JSON (NEU-1044)'
     # `silent` for the same reasons `reconcile:capture` needs them: the
     # report is the process stdout, so go-task's banner would corrupt it. Pass `-- --no-candidates` to skip
-    # the TMDB lookups (and the credential) when only the count is wanted.
+    # the TMDB lookups (and the need for a TMDB proxy) when only the count is wanted.
     silent: true
     cmds:
       - "{{.EXEC}} python -m tvbf.jobs.human_queue list {{.CLI_ARGS}}"

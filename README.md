@@ -141,7 +141,7 @@ Guarded by `Authorization: Bearer $ADMIN_TOKEN` (default `dev-secret-change-me` 
 
 Convenience wrappers: `task ingest:catalog`, `task ingest:catalog:status -- <uuid>`, `task update:catalog`, `task ingest:status -- <uuid>`, `task debug:raise-test-error`.
 
-A full catalog pass is ~229k series and takes ~8.7 hours: the loop is sequential, so latency binds at ~7.6 req/s and the 20 req/s budget never does. It is **resumable** — `catalog.show.tmdb_synced_at` is its watermark, so re-triggering only fetches what a previous attempt did not finish. The startup lifespan hook cancels any `running` run whose `last_progress_at` exceeds `INGEST_STALE_RUN_MINUTES` (default 15).
+A full catalog pass is ~229k series and takes ~8.7 hours: the loop is sequential, so latency binds at ~7.6 req/s, far under the TMDB proxy's 30 req/s budget. It is **resumable** — `catalog.show.tmdb_synced_at` is its watermark, so re-triggering only fetches what a previous attempt did not finish. The startup lifespan hook cancels any `running` run whose `last_progress_at` exceeds `INGEST_STALE_RUN_MINUTES` (default 15).
 
 The daily delta, `python -m tvbf.jobs.catalog_update`, runs on the Prefect worker (`tvbf-worker`) as the `tvbf-catalog-delta` deployment, and its exit code *is* the result; `HEALTHCHECK_CATALOG_URL` is an Uptime Kuma push URL — the deadman for the case the scheduler cannot see, which is the job never running at all. The nightly airdate reconcile, `python -m tvbf.jobs.airdate_reconcile`, runs there too, as `tvbf-airdate-reconcile`, with its own `HEALTHCHECK_AIRDATE_URL`. Its row's *Runs after* column names the delta, so while a delta run Prefect started is still in flight the reconcile waits, for at most 45 minutes, before it starts. Both schedules and that order are rows of `orchestration/flows/deployments.py` (NEU-2557). Every scheduled job's `HEALTHCHECK_*_URL` is the same kind of push URL (NEU-1581): one `?status=up&msg=ok&ping=<ms>` on success, one `?status=down&msg=<reason>` on failure, no start ping, and silence when another run of the same job is already in flight.
 
@@ -205,8 +205,7 @@ All config flows through environment variables (read by `src/tvbf/config.py`). F
 | `ADMIN_TOKEN` | `dev-secret-change-me` | bearer token for `/admin/*` |
 | `CORS_ALLOWED_ORIGINS` | `https://app.tvbf.localhost` | comma-separated allowlist |
 | `COOKIE_DOMAIN` | `.tvbf.localhost` | session-cookie scope |
-| `TMDB_READ_ACCESS_TOKEN` | unset | TMDB API Read Access Token (the long JWT), sent as `Authorization: Bearer` |
-| `TMDB_RATE_LIMIT_REQUESTS` / `TMDB_RATE_LIMIT_WINDOW_SECONDS` | `20` / `1` | token-bucket rate limit |
+| `TMDB_BASE_URL` | `http://tmdb-proxy:8000/3` (compose; none in `config.py`) | ops' TMDB proxy, which holds the one TMDB credential and the one TMDB budget. Required: the app refuses to start without it. Nothing answers at the default in local dev unless a proxy runs on the `proxy` network under that name |
 | `HEALTHCHECK_CATALOG_URL` | unset | Uptime Kuma push URL, the deadman for the scheduled TMDB delta |
 | `VAPID_PRIVATE_KEY` / `VAPID_PUBLIC_KEY` / `VAPID_SUBJECT` | unset | Web Push signing keys (base64url raw) and the `mailto:` or app URL push services can reach; `task vapid:generate` prints a fresh set. All three or none — push endpoints answer 503 and the delivery job refuses to start otherwise. Regenerating is a rotation that invalidates every existing subscription. |
 | `HEALTHCHECK_PUSH_AIRS_TODAY_URL` | unset | Uptime Kuma push URL, the deadman for the scheduled airs-today push task |

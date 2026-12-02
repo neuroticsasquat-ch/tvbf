@@ -1,18 +1,25 @@
-"""TMDB HTTP client: bearer auth, the shared TMDB budget, retry, `append_to_response`.
+"""TMDB HTTP client: the caller's name, retry, `append_to_response`.
 
 Same shape as the TV Maze client it replaced (retired in NEU-1050), different
-economics. Three things differ and each one is load-bearing:
+economics. Three things are load-bearing:
 
-**Auth is a header.** TMDB accepts either the v3 `api_key` query parameter or
-the account's API Read Access Token as `Authorization: Bearer`. Only the second
-is used here. A credential in a query string is copied into access logs, proxy
-logs, browser referrers and any error report that echoes a URL, and none of
-those are places a secret can be revoked from. TMDB's docs call the bearer
-style "v4 auth", which is a naming quirk rather than an endpoint version — it
-authenticates the v3 endpoints this module calls.
+**Every request goes to ops' TMDB proxy, and the proxy owns what this client
+used to** (NEU-2697, NEU-2700; ops ADR-0012, ops
+`docs/specs/ops-tmdb-proxy-project-spec.md`). `TMDB_BASE_URL` is required and
+has no default, and in production it is `http://tmdb-proxy:8000/3`. Two things
+live in the proxy and nowhere in this app:
 
-**The rate is 11× TV Maze**, which is what makes leasing matter here and not
-there. See `_budget` below.
+- **The credential.** The proxy adds its own `Authorization: Bearer` to every
+  request and strips any the caller sent. This client sends none, and no
+  setting holds one, so a base URL pointed at `api.themoviedb.org` gets a 401
+  on every call rather than a second path around the proxy.
+- **The TMDB budget.** The proxy paces every app that shares the TMDB account
+  as one consumer, and makes an over-budget request wait instead of failing.
+  This client has no limiter of its own (it had one, a `tmdb` row in
+  `catalog.rate_budget`, until NEU-2700; ADR-0006's amendment has the account).
+  What stays here is the answer to a 429: see `_request`.
+
+All this client contributes is its name, `X-TMDB-Client` (see `CALLER`).
 
 **One request carries the whole show.** `append_to_response` rides
 `external_ids`, `alternative_titles`, `aggregate_credits` and individual
@@ -20,13 +27,10 @@ seasons on the series request, so a field costs a column rather than a
 multi-hour pass. The cap on that is the one number in this module worth
 measuring rather than assuming — see `APPEND_TO_RESPONSE_LIMIT`.
 
-**The base URL may be the TMDB proxy** (NEU-2697). In production
-`TMDB_BASE_URL` is `http://tmdb-proxy:8000/3`, ops' shared proxy, which spends
-one TMDB budget across every app that calls it. This client names itself to the
-proxy with `X-TMDB-Client` (see `CALLER`) and otherwise changes nothing: it
-keeps sending the token, which the proxy replaces with its own, and keeps its
-limiter, which holds it to 20 req/s inside the proxy's 30. Removing those two
-is the proxy project's second step, after a week through the proxy.
+**Nothing secret is ever in a URL.** That was the reason this client sent a
+bearer header rather than TMDB's `api_key` query parameter, and it still holds
+with no credential at all: the proxy never logs a query string, and no code
+path here builds one that could carry a secret.
 """
 
 import asyncio
@@ -36,59 +40,29 @@ from datetime import date
 
 import httpx
 
-from tvbf.rate_budget import Budget, Limiter, get_rate_limiter
-
 log = logging.getLogger(__name__)
-
-# The source name this client's budget is registered under in
-# `tvbf.rate_budget.BUCKETS`.
-SOURCE = "tmdb"
-
-
-def _budget(rate_calls: int, rate_window: float) -> Budget:
-    """This client's slice of the shared TMDB budget, leased a window at a time.
-
-    TV Maze leases 1 — at 1.8 req/s a locked round trip per request is free. At
-    20 req/s it is 20 serialised transactions per second through a single row,
-    roughly 20× the pressure ADR-0006 was validated at, on the component whose
-    failure mode is lock timeouts surfacing as job failures (NEU-1027).
-
-    One window's worth is the largest lease that can ever be granted whole: the
-    bucket's capacity *is* `calls`, so `_take` short-grants anything above it,
-    and a bigger round number would just be `calls` wearing a misleading one.
-    It buys at most one locked transaction per window — ~1/s at the default 20
-    req/s — and preserves the cross-process guarantee exactly, because the
-    block is deducted before any of it is spent.
-
-    Sized from the configured rate rather than pinned, so lowering
-    `TMDB_RATE_LIMIT_REQUESTS` lowers the lease with it instead of silently
-    short-granting on every call.
-    """
-    return Budget(rate_calls, rate_window, lease=max(1, rate_calls))
-
 
 # Who this app is to the TMDB proxy (ops `docs/specs/ops-tmdb-proxy-project-spec.md`,
 # NEU-2697), sent as `X-TMDB-Client` on every request. The proxy shares one TMDB
 # budget between the apps and keeps each caller's share fair, so it answers 400
-# to a request that does not name one of `ALLOWED_CLIENTS`. TMDB defines no such
-# header, so the same client can be pointed back at `api.themoviedb.org` and
-# `TMDB_BASE_URL` alone is the rollback. That TMDB ignores it is expected of
-# any API and was not measured when this was written.
+# to a request that does not name one of `ALLOWED_CLIENTS`.
 #
 # There is no `X-TMDB-Priority` beside it. The proxy's lanes are `interactive`
 # and `bulk`, it defaults to `bulk`, and every TMDB call this app makes is a
 # background job.
 CALLER = "tvbf"
 
-# Ceiling on a backoff this client computes for itself. An upstream-supplied
-# `Retry-After` is honoured in full — TMDB knows how long it wants to be left
-# alone better than an exponent does.
+# Ceiling on a backoff this client computes for itself. A `Retry-After` the
+# proxy supplies is honoured in full — it knows how long its budget needs
+# better than an exponent does.
 _MAX_THROTTLE_WAIT = 60.0
 
-# TMDB documents 20 connections per IP. Two TMDB processes will exist —
-# scheduled jobs and in-app admin passes, the NEU-1008 shape — so a pool sized
-# to the full ceiling breaches it whenever both run, which is the same rake the
-# request budget already moved into Postgres to avoid. Half each.
+# How many requests one process holds open against the proxy at once. The
+# number predates the proxy: TMDB documents 20 connections per IP, and two
+# processes (the scheduled jobs and the in-app admin passes) took half each.
+# The proxy now caps upstream concurrency itself (`TMDB_MAX_CONCURRENCY`, 16),
+# so this no longer protects TMDB. It is left at 10 on purpose (NEU-2700):
+# raise it only when a throughput measurement shows it binds.
 _MAX_CONNECTIONS = 10
 
 # How many entries `append_to_response` honours on one request.
@@ -261,39 +235,20 @@ class TMDBClient:
     def __init__(
         self,
         base_url: str,
-        read_access_token: str | None,
-        rate_calls: int,
-        rate_window: float,
         retry_max_attempts: int = 5,
         retry_base_delay: float = 0.5,
         timeout: float = 30.0,
-        limiter: Limiter | None = None,
     ):
-        if not read_access_token:
-            raise ValueError(
-                "TMDB_READ_ACCESS_TOKEN is not set — TMDB requests cannot be authenticated"
-            )
         self._base_url = base_url.rstrip("/")
-        # Shared by default; pass `limiter` explicitly for an isolated budget.
-        self._limiter = (
-            limiter
-            if limiter is not None
-            else get_rate_limiter(SOURCE, _budget(rate_calls, rate_window))
-        )
         self._retry_max = retry_max_attempts
         self._retry_base = retry_base_delay
         # On the client, not per request: a header set once cannot be forgotten
-        # at a call site, and there is no code path that could put the token in
-        # a URL because no code path builds one. The same goes for the caller's
-        # name, which the proxy refuses a request without.
-        #
-        # The token is still sent when the base URL is the proxy (NEU-2697): the
-        # proxy replaces it with its own, and sending it is what makes the base
-        # URL alone the switch back.
+        # at a call site, and the proxy refuses a request that does not name its
+        # caller. There is no `Authorization` here: the proxy adds its own
+        # (NEU-2700).
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={
-                "Authorization": f"Bearer {read_access_token}",
                 "Accept": "application/json",
                 "X-TMDB-Client": CALLER,
             },
@@ -310,9 +265,9 @@ class TMDBClient:
         """How long to wait out a 429.
 
         `Retry-After` wins when it is usable. RFC 9110 also allows an HTTP-date
-        form; TMDB sends delta-seconds, but an uncaught `ValueError` partway
-        through a multi-hour pass is a poor way to discover otherwise, so an
-        unparseable value falls back to backoff rather than raising.
+        form; the proxy sends integer seconds, but an uncaught `ValueError`
+        partway through a multi-hour pass is a poor way to discover otherwise,
+        so an unparseable value falls back to backoff rather than raising.
         """
         if retry_after is not None:
             try:
@@ -326,7 +281,6 @@ class TMDBClient:
         # Counted separately from `attempt` on purpose — see the 429 branch.
         throttled = 0
         while True:
-            await self._limiter.acquire()
             try:
                 resp = await self._client.request(method, url, **kwargs)
             except (httpx.TimeoutException, httpx.NetworkError):
@@ -337,13 +291,14 @@ class TMDBClient:
                 continue
 
             if resp.status_code == 429:
-                # A 429 says the shared budget is wrong about the ceiling, not
-                # that this request failed, so it must not spend the retry
-                # budget — exhausting retries on it would turn a paced client
-                # into a failed run. It gets its own counter rather than none
-                # at all, because a flat wait would hammer a throttling upstream
-                # at a constant rate indefinitely, and on a free API that is how
-                # access gets revoked.
+                # A 429 is the proxy saying its budget is spent: this request
+                # waited out the proxy's deadline, or too many were already
+                # waiting. (The proxy never passes TMDB's own 429 through.) It
+                # says nothing about this request, so it must not spend the
+                # retry budget — exhausting retries on it would turn a paced
+                # pass into a failed run. It gets its own counter rather than
+                # none at all, because a flat wait would press on a saturated
+                # budget at a constant rate indefinitely.
                 #
                 # Deliberately unbounded: waiting a throttle out is the right
                 # answer for a multi-hour pass, where failing loses the whole
@@ -369,7 +324,8 @@ class TMDBClient:
         """TMDB's image/base configuration.
 
         The cheapest authenticated call TMDB offers, which makes it the natural
-        credential check: a bad token 401s here without touching the catalog.
+        credential check: a token the proxy holds and TMDB rejects 401s here
+        without touching the catalog.
         """
         resp = await self._request("GET", f"{self._base_url}/configuration")
         return resp.json()
@@ -472,10 +428,9 @@ class TMDBClient:
     async def get_trending_tv(self, *, window: str) -> dict:
         """One page of `/trending/tv/{window}` — twenty series, most trending first.
 
-        `window` is required rather than defaulted, on the same principle
-        `rate_calls`/`rate_window` are: `day` and `week` are a real decision
-        about what the surface means and the call site is where it should be
-        readable. `tvbf.tmdb.trending` makes it, and records why.
+        `window` is required rather than defaulted: `day` and `week` are a
+        real decision about what the surface means and the call site is where
+        it should be readable. `tvbf.tmdb.trending` makes it, and records why.
 
         The value is checked here for the reason `get_tv_series` checks an
         oversized append and `get_tv_changes` an over-wide span: TMDB answers

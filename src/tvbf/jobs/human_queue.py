@@ -22,7 +22,7 @@ exit 1 on every refusal, so a scripted resolution cannot mistake "another row
 already holds that id" for success.
 
 `--no-candidates` skips every upstream call, which makes `list` a pure database
-query needing no TMDB credential — the fast way to ask whether the queue is
+query that calls no TMDB proxy — the fast way to ask whether the queue is
 empty.
 """
 
@@ -55,9 +55,6 @@ def _tmdb_client() -> TMDBClient:
     settings = get_settings()
     return TMDBClient(
         base_url=settings.tmdb_base_url,
-        read_access_token=settings.tmdb_read_access_token,
-        rate_calls=settings.tmdb_rate_limit_requests,
-        rate_window=settings.tmdb_rate_limit_window_seconds,
         retry_max_attempts=settings.tmdb_retry_max_attempts,
     )
 
@@ -128,7 +125,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--no-candidates",
         dest="candidates",
         action="store_false",
-        help="skip the TMDB lookups; needs no credential",
+        help="skip the TMDB lookups; calls no TMDB proxy",
     )
 
     confirming = modes.add_parser("confirm", help="record that a show IS a TMDB series")

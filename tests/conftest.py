@@ -164,10 +164,15 @@ def _reset_rate_limiter():
 
     It also builds a `DatabaseRateLimiter` in production, because the budget
     now spans processes (ADR-0006). Swapping `build_limiter` for one returning
-    the in-process `RateLimiter` keeps `tests/unit` free of a database — ~50
-    client constructions across the suite do not pass `limiter=`, and making
-    each one a DB round-trip per request would buy nothing: the shared buckets
+    the in-process `RateLimiter` keeps `tests/unit` free of a database — the
+    client constructions that do not pass `limiter=` would otherwise each cost
+    a DB round-trip per request, which would buy nothing: the shared buckets
     have their own integration tests in `tests/integration/test_rate_budget.py`.
+
+    The sources this covers are the registered ones, TV Maze (the airdate
+    oracle's client) and DeepInfra (the chat and batch clients). `TMDBClient` is
+    not among them since NEU-2700: ops' TMDB proxy holds that budget, so the
+    client builds no limiter and there is nothing here to swap for it.
 
     Like `_stub_outbound_email`, this deliberately does not request
     `monkeypatch` — an autouse fixture that does would run its teardown after

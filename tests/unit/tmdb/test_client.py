@@ -6,71 +6,29 @@ import httpx
 import pytest
 import respx
 
-from tvbf.rate_budget import Budget, get_rate_limiter
 from tvbf.tmdb.client import (
     APPEND_TO_RESPONSE_LIMIT,
     CHANGES_MAX_WINDOW_DAYS,
     DEFAULT_APPEND,
     TMDBClient,
-    _budget,
     plan_append,
     season_credits_key,
     season_key,
 )
 
 BASE = "https://api.themoviedb.org/3"
-TOKEN = "eyJ-not-a-real-token"
 
 
 def _client(
     *,
-    read_access_token: str | None = TOKEN,
     retry_max_attempts: int = 5,
     retry_base_delay: float = 0.5,
 ) -> TMDBClient:
     return TMDBClient(
         base_url=BASE,
-        read_access_token=read_access_token,
-        rate_calls=20,
-        rate_window=1,
         retry_max_attempts=retry_max_attempts,
         retry_base_delay=retry_base_delay,
     )
-
-
-# --- auth -------------------------------------------------------------------
-
-
-@respx.mock
-async def test_token_travels_in_the_authorization_header():
-    respx.get(f"{BASE}/tv/1396").mock(return_value=httpx.Response(200, json={"id": 1396}))
-    async with _client() as c:
-        await c.get_tv_series(1396)
-    assert respx.calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"
-
-
-@respx.mock
-async def test_token_never_appears_in_the_url():
-    """The whole point of bearer auth here (NEU-1028).
-
-    A credential in a query string is copied into access logs, proxy logs and
-    any error report that echoes a URL — none of which can revoke it.
-    """
-    respx.get(f"{BASE}/tv/1396").mock(return_value=httpx.Response(200, json={"id": 1396}))
-    async with _client() as c:
-        await c.get_tv_series(1396, append=["external_ids"])
-    url = str(respx.calls.last.request.url)
-    assert TOKEN not in url
-    assert "api_key" not in url
-
-
-def test_a_missing_token_raises_at_construction():
-    """Config leaves the token optional so this lands without breaking running
-    deploys; the client is where that becomes a loud failure."""
-    with pytest.raises(ValueError, match="TMDB_READ_ACCESS_TOKEN"):
-        _client(read_access_token=None)
-    with pytest.raises(ValueError, match="TMDB_READ_ACCESS_TOKEN"):
-        _client(read_access_token="")
 
 
 # --- the proxy's caller header ----------------------------------------------
@@ -117,6 +75,35 @@ async def test_every_request_names_tvbf_as_the_caller():
 
 
 @respx.mock
+async def test_no_request_carries_a_credential():
+    """The proxy holds the one TMDB token and adds it itself (NEU-2700).
+
+    This app has no credential to send, so neither form TMDB accepts may leave
+    it: no `Authorization` header and no `api_key` in a URL.
+    """
+    respx.route(host="api.themoviedb.org").mock(return_value=httpx.Response(200, json={}))
+    async with _client() as c:
+        for request in _EVERY_REQUEST.values():
+            await request(c)
+
+    assert len(respx.calls) == len(_EVERY_REQUEST)
+    for call in respx.calls:
+        assert "Authorization" not in call.request.headers
+        assert "api_key" not in str(call.request.url)
+
+
+def test_the_client_takes_no_credential_and_no_rate():
+    """Its constructor has nowhere to put either (NEU-2700): the proxy holds the
+    token and the TMDB budget, and a parameter here would be a second copy."""
+    assert set(inspect.signature(TMDBClient).parameters) == {
+        "base_url",
+        "retry_max_attempts",
+        "retry_base_delay",
+        "timeout",
+    }
+
+
+@respx.mock
 async def test_a_retried_request_still_names_the_caller():
     respx.get(f"{BASE}/tv/1396").mock(
         side_effect=[
@@ -128,30 +115,6 @@ async def test_a_retried_request_still_names_the_caller():
         await c.get_tv_series(1396)
 
     assert [call.request.headers["X-TMDB-Client"] for call in respx.calls] == ["tvbf", "tvbf"]
-
-
-# --- the shared budget ------------------------------------------------------
-
-
-def test_client_shares_the_tmdb_budget_and_leases_a_window_at_a_time():
-    """One bucket for the whole app (ADR-0006), leased a window's worth at a time.
-
-    The identity check *is* the assertion: `get_rate_limiter` is cached on
-    (source, budget), so matching here proves the client asked for exactly this
-    budget — 20/s, lease 20 — rather than a private limiter that would let two
-    processes hit TMDB at twice the configured rate (NEU-955, NEU-1008,
-    NEU-1027 — the same rake three times).
-    """
-    assert _client()._limiter is get_rate_limiter("tmdb", Budget(20, 1, lease=20))
-
-
-def test_the_lease_never_exceeds_what_the_bucket_can_grant():
-    """Capacity *is* `calls`, so a lease above it short-grants every time and the
-    number would be decorative. Sized from the rate, so lowering the rate lowers
-    it too."""
-    assert _budget(20, 1.0).lease == 20
-    assert _budget(5, 1.0).lease == 5
-    assert _budget(5, 1.0).lease <= _budget(5, 1.0).capacity
 
 
 # --- append_to_response -----------------------------------------------------
@@ -439,8 +402,8 @@ async def test_persistent_5xx_raises_once_the_retry_budget_is_spent():
 
 @respx.mock
 async def test_429_honours_retry_after_and_does_not_spend_the_retry_budget():
-    """A 429 is the budget being wrong about the ceiling, not a failing request.
-    Counting it would turn a paced client into a failed run."""
+    """A 429 is the proxy's budget being spent, not a failing request. Counting
+    it would turn a paced pass into a failed run."""
     route = respx.get(f"{BASE}/tv/7").mock(
         side_effect=[
             httpx.Response(429, headers={"Retry-After": "0"}),
@@ -467,9 +430,9 @@ async def test_429_without_retry_after_backs_off():
 
 @respx.mock
 async def test_consecutive_429s_escalate_the_wait(monkeypatch):
-    """A flat wait would hammer a throttling upstream at a constant rate forever,
-    which on a free API is how access gets revoked. The 429 counter is what makes
-    the backoff actually back off despite not spending the retry budget."""
+    """A flat wait would press on a spent budget at a constant rate forever. The
+    429 counter is what makes the backoff actually back off despite not spending
+    the retry budget."""
     waits: list[float] = []
 
     async def _record(seconds: float) -> None:
@@ -507,7 +470,7 @@ async def test_self_computed_backoff_is_capped(monkeypatch):
 
 @respx.mock
 async def test_an_unparseable_retry_after_backs_off_instead_of_raising():
-    """RFC 9110 also allows an HTTP-date. TMDB sends delta-seconds, but an
+    """RFC 9110 also allows an HTTP-date. The proxy sends integer seconds, but an
     uncaught ValueError partway through a multi-hour pass is a poor way to find
     out otherwise."""
     route = respx.get(f"{BASE}/tv/7").mock(
@@ -556,7 +519,8 @@ async def test_does_not_retry_on_404():
 
 @respx.mock
 async def test_does_not_retry_on_401():
-    """A bad token is a config bug. Retrying it burns the budget and still fails."""
+    """A token TMDB rejects is the proxy's config bug. Retrying it burns the
+    budget and still fails."""
     route = respx.get(f"{BASE}/configuration").mock(return_value=httpx.Response(401))
     async with _client(retry_max_attempts=3, retry_base_delay=0.01) as c:
         with pytest.raises(httpx.HTTPStatusError):

@@ -137,8 +137,6 @@ async def test_the_background_worker_marks_the_run_failed_on_a_crash(session, mo
         raise RuntimeError("simulated background crash")
 
     monkeypatch.setattr("tvbf.routers.admin.run_catalog_ingest", boom)
-    monkeypatch.setenv("TMDB_READ_ACCESS_TOKEN", "eyJ-not-a-real-token")
-    get_settings.cache_clear()
 
     run_id = await create_run(session, kind="catalog_initial")
     await session.commit()
@@ -153,28 +151,3 @@ async def test_the_background_worker_marks_the_run_failed_on_a_crash(session, mo
     ).scalar_one()
     assert row.status == "failed"
     assert "simulated background crash" in (row.error or "")
-
-
-async def test_a_missing_tmdb_token_fails_the_run_rather_than_the_process(session, monkeypatch):
-    """The token is optional in config so this milestone could land without
-    breaking running deploys. The cost is that a misconfigured deploy discovers
-    it here — as a failed run row, not a silently dead background task."""
-    from tvbf.catalog.runs import create_run
-    from tvbf.routers.admin import _background_catalog_ingest
-
-    monkeypatch.delenv("TMDB_READ_ACCESS_TOKEN", raising=False)
-    get_settings.cache_clear()
-
-    run_id = await create_run(session, kind="catalog_initial")
-    await session.commit()
-
-    await _background_catalog_ingest(run_id, get_settings())
-
-    row = (
-        await session.execute(
-            select(m.IngestRun).where(m.IngestRun.id == run_id),
-            execution_options={"populate_existing": True},
-        )
-    ).scalar_one()
-    assert row.status == "failed"
-    assert "TMDB_READ_ACCESS_TOKEN" in (row.error or "")
