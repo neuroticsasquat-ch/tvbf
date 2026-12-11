@@ -635,6 +635,33 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/shows/{show_id}/watch-providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Show Watch Providers Route
+     * @description Where a show streams in one country (NEU-1061). `country` defaults to the
+     *     US and the SPA never sends it: the app answers for a US viewer, as airdates
+     *     already do. No per-user field, so the router's `private, max-age=300` stands.
+     *
+     *     A show with no offers is ordinary (most of the catalog), so it is a 200 with
+     *     an empty answer and the existence check is explicit, on `/cast`'s reasoning.
+     *     Whatever renders this owes JustWatch a per-item credit
+     *     (`catalog.models.WatchProvider`).
+     */
+    get: operations["get_show_watch_providers_route_shows__show_id__watch_providers_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/shows/{show_id}/seasons/{number}/cast": {
     parameters: {
       query?: never;
@@ -3368,6 +3395,29 @@ export interface components {
       /** My Rating */
       my_rating: number | null;
     };
+    /**
+     * ShowWatchProvidersOut
+     * @description Where a show can be watched in one country (NEU-1061).
+     *
+     *     `providers` holds streaming offers only (subscription, free, ad-supported),
+     *     each provider once, families collapsed (`catalog/watch_providers.py`), in
+     *     upstream's display order. `purchasable` says whether a buy or rent offer
+     *     exists; the stores themselves are not listed. `link` is TMDB's watch page,
+     *     null when the show has no offer of any kind in the country.
+     *
+     *     Displaying this obliges a per-item JustWatch credit — see
+     *     `catalog.models.WatchProvider`.
+     */
+    ShowWatchProvidersOut: {
+      /** Country */
+      country: string;
+      /** Link */
+      link: string | null;
+      /** Providers */
+      providers: components["schemas"]["WatchProviderOut"][];
+      /** Purchasable */
+      purchasable: boolean;
+    };
     /** SignupRequest */
     SignupRequest: {
       /**
@@ -3613,6 +3663,19 @@ export interface components {
       upcoming_episode_count: number;
       /** Added At */
       added_at: string | null;
+    };
+    /**
+     * WatchProviderOut
+     * @description One streaming provider on the show page (NEU-1061). `name` is upstream's,
+     *     verbatim; `image_medium` is the logo, composed by `catalog/images.py`.
+     */
+    WatchProviderOut: {
+      /** Id */
+      id: number;
+      /** Name */
+      name: string;
+      /** Image Medium */
+      image_medium: string | null;
     };
     /**
      * WatchedEntry
@@ -4467,6 +4530,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["CrewMemberOut"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_show_watch_providers_route_shows__show_id__watch_providers_get: {
+    parameters: {
+      query?: {
+        country?: string;
+      };
+      header?: never;
+      path: {
+        show_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShowWatchProvidersOut"];
         };
       };
       /** @description Validation Error */

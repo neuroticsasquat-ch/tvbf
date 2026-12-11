@@ -77,6 +77,9 @@ export const handlers = [
   // roughly 8% of the long tail (NEU-1054). Tests that want the section serve
   // their own rows.
   http.get(`${base}/shows/:id/similar`, () => HttpResponse.json([])),
+  http.get(`${base}/shows/:id/watch-providers`, () =>
+    HttpResponse.json({ country: "US", link: null, providers: [], purchasable: false }),
+  ),
   http.get(`${base}/episodes/5000/guest-cast`, () => HttpResponse.json(fixtureGuestCast)),
   // Every other episode has no guest cast — that is 96% of the catalog.
   http.get(`${base}/episodes/:id/guest-cast`, () => HttpResponse.json([])),

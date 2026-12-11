@@ -127,6 +127,13 @@ export type SimilarShow = Schemas["SimilarShowOut"];
 
 export type ShowListPage = Schemas["ShowListPage"];
 
+/** `GET /shows/{id}/watch-providers` (NEU-1061): where a show streams in the US. `providers` is
+ * streaming offers only, each provider once, families collapsed and ordered by the API; `purchasable`
+ * says a buy or rent offer exists without naming the stores. Rendering any of it owes JustWatch a
+ * credit beside it — `WhereToWatch` carries it. */
+export type ShowWatchProviders = Schemas["ShowWatchProvidersOut"];
+export type WatchProvider = Schemas["WatchProviderOut"];
+
 // --- Credits and people ----------------------------------------------------------------------
 
 export type PersonRef = Schemas["PersonRef"];

@@ -168,6 +168,21 @@ async def show_exists(session: AsyncSession, show_id: int) -> bool:
     return result.scalar_one_or_none() is not None
 
 
+async def list_show_offers(
+    session: AsyncSession, show_id: int, country: str
+) -> Sequence[tuple[m.ShowWatchProvider, m.WatchProvider]]:
+    """Every watch-provider offer row of one show in one country, all five kinds,
+    each with its provider (NEU-1061). One `SELECT` on the primary key's leading
+    `(show_id, country_code)`; the split, de-duplication and family collapse are
+    `schemas.build_show_watch_providers`'s, over a few dozen rows at most."""
+    result = await session.execute(
+        select(m.ShowWatchProvider, m.WatchProvider)
+        .join(m.WatchProvider, m.WatchProvider.id == m.ShowWatchProvider.provider_id)
+        .where(m.ShowWatchProvider.show_id == show_id, m.ShowWatchProvider.country_code == country)
+    )
+    return [(offer, provider) for offer, provider in result.tuples()]
+
+
 async def get_episode(session: AsyncSession, episode_id: int) -> m.Episode | None:
     result = await session.execute(select(m.Episode).where(m.Episode.id == episode_id))
     return result.scalar_one_or_none()

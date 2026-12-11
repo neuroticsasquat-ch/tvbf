@@ -119,7 +119,22 @@ BACKDROP = ImageKind(
     medium="w780",
 )
 
-KINDS: tuple[ImageKind, ...] = (POSTER, STILL, PROFILE, BACKDROP)
+# Watch-provider logos (NEU-1061), the one kind added after the 2026-08-12
+# reading. `available` is the `logo_sizes` list TMDB documents. No TMDB proxy
+# answered locally to read `/configuration`, so it was confirmed on the image
+# CDN instead, 2026-12-10: Netflix's stored logo fetched at each size came back
+# 200 at exactly 45, 92, 154, 185, 300, 500 and (`original`) 332 pixels wide.
+# That proves each listed size works, not that the list is exclusive: `w342`, a
+# poster size, also served at 342, while `w999` was a 400 rather than a
+# placeholder. `w92` because the show page draws a logo at 40 CSS pixels, so 92
+# covers a 2x display. Only `image_medium` is exposed (`WatchProviderOut`).
+LOGO = ImageKind(
+    name="logo",
+    available=("w45", "w92", "w154", "w185", "w300", "w500", "original"),
+    medium="w92",
+)
+
+KINDS: tuple[ImageKind, ...] = (POSTER, STILL, PROFILE, BACKDROP, LOGO)
 
 
 def image_url(path: str | None, kind: ImageKind, size: str) -> str | None:

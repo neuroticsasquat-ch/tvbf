@@ -26,6 +26,7 @@ import { SeasonWatchCheckbox } from "@/components/SeasonWatchCheckbox";
 import { ShowCastList, ShowGuestCastList } from "@/components/CastList";
 import { ShowCrewList, ShowEpisodeCrewList } from "@/components/CrewList";
 import { SimilarShows } from "@/components/SimilarShows";
+import { WhereToWatch } from "@/components/WhereToWatch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMyShows, useSeasonProgress, useShowRating } from "@/api/me";
 import { Tv } from "lucide-react";
@@ -185,6 +186,8 @@ export function ShowDetailPage() {
           />
         </section>
       ) : null}
+
+      <WhereToWatch showId={show.id} />
 
       <ShowFriendActivityStrip showId={show.id} />
 
