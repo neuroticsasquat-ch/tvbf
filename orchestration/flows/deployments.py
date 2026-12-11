@@ -7,7 +7,8 @@ and the app's environment has no Prefect.
 This table is the one place in the repository a job's schedule is written. Every job is
 cut over from Coolify's scheduled tasks: the trending snapshot (NEU-2556), the catalog
 delta and the airdate reconcile (NEU-2557), the two push tasks (NEU-2559) and the weekly
-pass (NEU-2561), so every row is active. Ported
+pass (NEU-2561), so every row is active. The watch-provider refresh (NEU-2963) was
+never on Coolify and started here. Ported
 from ss.fm's `orchestration/flows/deployments.py` (NEU-2531). Each row is a job's
 existing command, `python -m <module>` behind the OpenTelemetry wrapper (spec §4.3);
 no tvbf deployment takes a parameter (§4.9), so there is nothing to validate here.
@@ -99,6 +100,18 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         timeout_seconds=900,
         deadman_env="HEALTHCHECK_PUSH_AIRS_TODAY_URL",
         runs_after=("tvbf-catalog-delta", "tvbf-airdate-reconcile"),
+        active=True,
+    ),
+    # After the delta (NEU-2963): both replace a show's offer rows, and a count of
+    # changed offers taken after the delta is a count of what the delta missed. Not
+    # a Coolify port, so its timeout is its own: ~641 requests, under two minutes.
+    Deployment(
+        flow="tvbf-watch-providers-refresh",
+        module="tvbf.jobs.watch_providers_refresh",
+        cron="30 11 * * *",
+        timeout_seconds=900,
+        deadman_env="HEALTHCHECK_WATCH_PROVIDERS_URL",
+        runs_after=("tvbf-catalog-delta",),
         active=True,
     ),
     # Follows nothing, deliberately (NEU-1055): an entry TMDB created this morning is

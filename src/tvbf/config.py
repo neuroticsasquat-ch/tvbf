@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     healthcheck_push_events_url: str | None = Field(
         default=None, alias="HEALTHCHECK_PUSH_EVENTS_URL"
     )
+    # The nightly watch-provider refresh's own deadman (NEU-2963), for the rule above.
+    healthcheck_watch_providers_url: str | None = Field(
+        default=None, alias="HEALTHCHECK_WATCH_PROVIDERS_URL"
+    )
 
     # Web Push (VAPID) — project spec §5.5. Base64url **raw** keys, the format
     # `py_vapid` emits and `pywebpush` consumes: a 32-byte private scalar and a

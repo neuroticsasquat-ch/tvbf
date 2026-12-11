@@ -237,6 +237,16 @@ tasks:
     cmds:
       - "{{.EXEC}} python -m tvbf.jobs.trending_snapshot"
 
+  refresh:watch-providers:
+    # The *manual* trigger. In prod the Prefect worker runs it (NEU-2963), on the
+    # schedule in `orchestration/flows/deployments.py`, once the day's catalog
+    # delta is done, with its own `HEALTHCHECK_WATCH_PROVIDERS_URL` deadman.
+    # Needs a TMDB proxy (NEU-2700). Exit 0 = the refresh ran and succeeded;
+    # poll the run through `task ingest:status -- <uuid>`.
+    desc: Re-fetch the watch-provider offers of every tracked show (NEU-2963)
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.watch_providers_refresh"
+
   push:airs-today:
     # The *manual* trigger. In prod the Prefect worker runs it (NEU-2559), on the
     # schedule in `orchestration/flows/deployments.py`, once the day's catalog

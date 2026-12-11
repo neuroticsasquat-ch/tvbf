@@ -1733,10 +1733,13 @@ class IngestRun(Base):
             # single daily push delivery job's (NEU-1480), retired by NEU-1540
             # and kept for its historical rows; `push_airs_today` and
             # `push_events` are the two delivery tasks that replaced it.
+            # `watch_providers_refresh` is the nightly refresh of tracked shows'
+            # offers (NEU-2963).
             "kind IN ('initial', 'update', 'akas_backfill', 'ratings_backfill', "
             "'show_refresh', 'person_update', 'episode_credits_backfill', "
             "'catalog_initial', 'catalog_update', 'airdate_reconcile', "
-            "'trending_snapshot', 'push_deliver', 'push_airs_today', 'push_events')",
+            "'trending_snapshot', 'push_deliver', 'push_airs_today', 'push_events', "
+            "'watch_providers_refresh')",
             name="ck_ingest_run_kind",
         ),
         CheckConstraint(

@@ -166,7 +166,7 @@ A service a show can be watched on — Netflix, Hulu, Tubi — as upstream names
 _Avoid_: streaming service, channel, network, platform
 
 **Offer**:
-One way to watch one show in one country: a watch provider and a kind. The kinds are subscription, free, ad-supported, buy and rent. A show is **streamable** in a country when it has a subscription, free or ad-supported offer there, and **purchasable** when it has a buy or rent offer. Offers are per country, and the app answers for the United States.
+One way to watch one show in one country: a watch provider and a kind. The kinds are subscription, free, ad-supported, buy and rent. A show is **streamable** in a country when it has a subscription, free or ad-supported offer there, and **purchasable** when it has a buy or rent offer. Offers are per country, and the app answers for the United States. The offers of a show in anyone's My Shows are refreshed every night; any other show's offers are as old as the last time the catalog re-read that show.
 _Avoid_: availability, listing
 
 **Provider family**:
