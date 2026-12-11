@@ -161,6 +161,18 @@ _Avoid_: stopword, minimum length
 TMDB's interest score for one show or one person, mirrored as a property of that row. A number about one entity, not a list: it is what search ranks shows and people by when the viewer has not chosen another order, and what breaks ties when two titles resolve equally. It says how much attention the show or person gets world-wide, nothing about the viewer or their connections — the reserved word "popular" belongs to the friend-scoped list, and **trending** is TMDB's separate weekly ranking, which is demonstrably not this score in order. A show's score is refreshed nightly; a person's only when a show crediting them is re-mirrored, so person scores are of mixed vintage.
 _Avoid_: popular, most popular (reserved for the friend-scoped list), trending (a different TMDB list), relevance (this sort is not query-aware)
 
+**Watch provider**:
+A service a show can be watched on — Netflix, Hulu, Tubi — as upstream names it. The data is JustWatch's, relayed by TMDB, and every place it is displayed must credit JustWatch beside it. Unrelated to a **network**, which is who first aired the show.
+_Avoid_: streaming service, channel, network, platform
+
+**Offer**:
+One way to watch one show in one country: a watch provider and a kind. The kinds are subscription, free, ad-supported, buy and rent. A show is **streamable** in a country when it has a subscription, free or ad-supported offer there, and **purchasable** when it has a buy or rent offer. Offers are per country, and the app answers for the United States.
+_Avoid_: availability, listing
+
+**Provider family**:
+The watch providers that are one service under several upstream names — its plan tiers and the copies resold through another store (Netflix and Netflix Standard with Ads; HBO Max and HBO Max Amazon Channel). A family is ours, not upstream's: upstream lists each member as a separate provider. A show page names one member per family, the first the show is listed on, and never a member the show is not listed on.
+_Avoid_: parent provider, alias, duplicate
+
 ### The app
 
 **My Shows**:
