@@ -44,6 +44,7 @@ _EVERY_REQUEST: dict[str, Callable[[TMDBClient], Awaitable[dict]]] = {
     "search_tv": lambda c: c.search_tv("Breaking Bad"),
     "get_tv_changes": lambda c: c.get_tv_changes(start=date(2026, 8, 1), end=date(2026, 8, 2)),
     "get_trending_tv": lambda c: c.get_trending_tv(window="week"),
+    "get_tv_watch_providers": lambda c: c.get_tv_watch_providers(1396),
 }
 
 
@@ -249,6 +250,22 @@ async def test_trending_request_rejects_a_window_tmdb_does_not_have():
         with pytest.raises(ValueError, match="day or week"):
             await c.get_trending_tv(window="month")
     assert not respx.calls
+
+
+# --- /tv/{id}/watch/providers ----------------------------------------------
+
+
+@respx.mock
+async def test_watch_providers_request_names_the_series_in_the_path():
+    route = respx.get(f"{BASE}/tv/1396/watch/providers").mock(
+        return_value=httpx.Response(200, json={"id": 1396, "results": {}})
+    )
+    async with _client() as c:
+        body = await c.get_tv_watch_providers(1396)
+
+    assert body == {"id": 1396, "results": {}}
+    assert route.calls.last.request.url.path == "/3/tv/1396/watch/providers"
+    assert not route.calls.last.request.url.params
 
 
 # --- /find ------------------------------------------------------------------

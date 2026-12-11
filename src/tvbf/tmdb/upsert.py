@@ -992,6 +992,29 @@ async def _write_watch_providers(
     await _replace_show_rows(session, m.ShowWatchProvider, show_id, list(rows.values()))
 
 
+async def write_show_watch_providers(
+    session: AsyncSession, *, show_id: int, providers: TMDBWatchProviders
+) -> None:
+    """Write **only** a show's watch-provider offers onto an already-mirrored show (NEU-2963).
+
+    The `write_series_recommendations` seam at another grain, for the nightly
+    refresh of tracked shows' offers: it writes `catalog.country`,
+    `catalog.watch_provider` and `catalog.show_watch_provider` and nothing else,
+    and that guarantee belongs next to the writers rather than in a caller
+    reaching past the underscores to assemble it.
+
+    The countries come first because `show_watch_provider.country_code` is a real
+    FK to `country`. On the full-payload path `_write_countries_and_languages`
+    creates them; a caller of this writer alone has nobody else to. Each code
+    goes in with no name, which never blanks a name an earlier payload gave.
+
+    It touches no watermark — `tmdb_synced_at` describes the full payload, and
+    this is not one. The caller owns the transaction.
+    """
+    await _ensure_countries(session, {code: None for code in providers.results})
+    await _write_watch_providers(session, show_id=show_id, providers=providers)
+
+
 async def _intern_characters(
     session: AsyncSession, *, show_id: int, names: Sequence[str]
 ) -> dict[str, int]:

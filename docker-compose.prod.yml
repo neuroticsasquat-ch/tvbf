@@ -19,6 +19,9 @@ services:
       # running the other goes on covering for it silently. On the worker and
       # here for the same reasons as the delta's.
       HEALTHCHECK_AIRDATE_URL: "${HEALTHCHECK_AIRDATE_URL:-}"
+      # The nightly watch-provider refresh's own (NEU-2963), here for the rollback
+      # as the two above are; the worker reads its own copy.
+      HEALTHCHECK_WATCH_PROVIDERS_URL: "${HEALTHCHECK_WATCH_PROVIDERS_URL:-}"
       LOG_LEVEL: "INFO"
       CORS_ALLOWED_ORIGINS: "https://app.tvbingefriend.com"
       COOKIE_DOMAIN: ".tvbingefriend.com"

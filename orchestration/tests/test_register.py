@@ -128,7 +128,7 @@ def test_registering_creates_exactly_its_rows_each_as_active_as_the_table_says(
     pool_twice: TwoRegisters,
 ) -> None:
     assert pool_twice.pool_type == "process"
-    assert len(pool_twice.deployments) == len(ROWS) == 7
+    assert len(pool_twice.deployments) == len(ROWS) == 8
     assert {d.id for d in pool_twice.deployments} == {d.id for d in pool_twice.by_name.values()}
     for row in ROWS:
         deployment = pool_twice.by_name[row.name]

@@ -86,6 +86,12 @@ def tvbf_push_airs_today() -> State:
     return run_job(BY_FLOW["tvbf-push-airs-today"])
 
 
+@flow(name="tvbf-watch-providers-refresh", retries=0)
+def tvbf_watch_providers_refresh() -> State:
+    """The nightly refresh of tracked shows' watch-provider offers (NEU-2963)."""
+    return run_job(BY_FLOW["tvbf-watch-providers-refresh"])
+
+
 @flow(name="tvbf-trending-snapshot", retries=0)
 def tvbf_trending_snapshot() -> State:
     """The daily trending snapshot (NEU-1055)."""

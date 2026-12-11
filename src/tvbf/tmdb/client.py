@@ -446,6 +446,17 @@ class TMDBClient:
         resp = await self._request("GET", f"{self._base_url}/trending/tv/{window}")
         return resp.json()
 
+    async def get_tv_watch_providers(self, series_id: int) -> dict:
+        """One series' watch-provider offers, per country (NEU-2963).
+
+        The standalone form of the `watch/providers` namespace the full fetch
+        appends: `{"id": …, "results": {…}}`, the shape `TMDBWatchProviders`
+        parses. The nightly refresh asks for this alone, because the series body
+        `get_tv_series` would return beside it is nothing that job reads.
+        """
+        resp = await self._request("GET", f"{self._base_url}/tv/{series_id}/watch/providers")
+        return resp.json()
+
     async def get_tv_season(
         self, series_id: int, season_number: int, *, append: Sequence[str] = ()
     ) -> dict:
