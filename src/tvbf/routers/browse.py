@@ -24,6 +24,7 @@ from tvbf.catalog.schemas import (
     ShowDetail,
     ShowFilters,
     ShowListPage,
+    ShowWatchProvidersOut,
     SimilarShowOut,
     TrendingOut,
     TrendingShowOut,
@@ -37,6 +38,7 @@ from tvbf.catalog.schemas import (
     build_season_out,
     build_show_detail,
     build_show_summary,
+    build_show_watch_providers,
 )
 from tvbf.deps import get_current_user, get_session
 
@@ -406,6 +408,27 @@ async def get_show_episode_crew_route(
         build_crew_member(person, role, count)
         for person, role, count in await browse_queries.list_show_episode_crew(session, show_id)
     ]
+
+
+@router.get("/shows/{show_id}/watch-providers", response_model=ShowWatchProvidersOut)
+async def get_show_watch_providers_route(
+    show_id: int,
+    country: str = Query(default="US", pattern="^[A-Z]{2}$"),
+    session: AsyncSession = Depends(get_session),
+) -> ShowWatchProvidersOut:
+    """Where a show streams in one country (NEU-1061). `country` defaults to the
+    US and the SPA never sends it: the app answers for a US viewer, as airdates
+    already do. No per-user field, so the router's `private, max-age=300` stands.
+
+    A show with no offers is ordinary (most of the catalog), so it is a 200 with
+    an empty answer and the existence check is explicit, on `/cast`'s reasoning.
+    Whatever renders this owes JustWatch a per-item credit
+    (`catalog.models.WatchProvider`).
+    """
+    if not await browse_queries.show_exists(session, show_id):
+        raise HTTPException(status_code=404, detail="show not found")
+    rows = await browse_queries.list_show_offers(session, show_id, country)
+    return build_show_watch_providers(country, rows)
 
 
 async def _season_or_404(session: AsyncSession, show_id: int, number: int) -> m.Season:

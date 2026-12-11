@@ -30,6 +30,38 @@ describe("ShowDetailPage", () => {
     expect(screen.getAllByRole("link", { name: /Season \d/i }).length).toBeGreaterThan(0);
   });
 
+  it("places Where to watch between Your rating and the friend activity strip", async () => {
+    server.use(
+      http.get(`${base}/me`, () =>
+        HttpResponse.json({
+          id: "me-1",
+          email: "me@example.com",
+          display_name: "Me",
+          created_at: "2026-01-01T00:00:00Z",
+          csrf_token: "x",
+        }),
+      ),
+      http.get(`${base}/shows/100/watch-providers`, () =>
+        HttpResponse.json({
+          country: "US",
+          link: "https://www.themoviedb.org/tv/100/watch?locale=US",
+          providers: [{ id: 1, name: "Netflix", image_medium: null }],
+          purchasable: false,
+        }),
+      ),
+      http.get(`${base}/shows/100/friends`, () =>
+        HttpResponse.json({ in_my_shows: [{ id: "u-1", display_name: "Alice" }], watched: [] }),
+      ),
+    );
+    renderWithProviders(routed(), { route: "/shows/100" });
+
+    const rating = await screen.findByRole("heading", { name: "Your rating" });
+    const where = await screen.findByRole("heading", { name: "Where to watch" });
+    const friends = await screen.findByRole("region", { name: "Friends engaged with this show" });
+    expect(rating.compareDocumentPosition(where) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(where.compareDocumentPosition(friends) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("renders not-found for missing shows", async () => {
     renderWithProviders(routed(), { route: "/shows/999" });
     await waitFor(() => expect(screen.getByText(/not found/i)).toBeInTheDocument());

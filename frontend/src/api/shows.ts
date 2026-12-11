@@ -10,6 +10,7 @@ import type {
   ShowFilters,
   SeasonCast,
   ShowListPage,
+  ShowWatchProviders,
   SimilarShow,
   TrendingSnapshot,
 } from "./types";
@@ -80,6 +81,20 @@ export function useSimilarShows(id: number) {
   return useQuery<SimilarShow[]>({
     queryKey: ["show-similar", id],
     queryFn: () => apiFetch<SimilarShow[]>(`/shows/${id}/similar`),
+    staleTime: FIVE_MINUTES,
+    enabled: Number.isFinite(id) && id > 0,
+  });
+}
+
+/** Where a show streams, for a US viewer (NEU-1061). The SPA never sends
+ * `country`: the API defaults it to `US`, as airdates already assume a US
+ * viewer. A show with no offers answers `200` with an empty list and a null
+ * link, which `WhereToWatch` renders as nothing; the order, the de-duplication
+ * and the family collapse are all the API's, never this client's. */
+export function useShowWatchProviders(id: number) {
+  return useQuery<ShowWatchProviders>({
+    queryKey: ["show-watch-providers", id],
+    queryFn: () => apiFetch<ShowWatchProviders>(`/shows/${id}/watch-providers`),
     staleTime: FIVE_MINUTES,
     enabled: Number.isFinite(id) && id > 0,
   });

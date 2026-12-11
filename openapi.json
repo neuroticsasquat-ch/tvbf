@@ -1335,6 +1335,60 @@
         }
       }
     },
+    "/shows/{show_id}/watch-providers": {
+      "get": {
+        "tags": [
+          "browse"
+        ],
+        "summary": "Get Show Watch Providers Route",
+        "description": "Where a show streams in one country (NEU-1061). `country` defaults to the\nUS and the SPA never sends it: the app answers for a US viewer, as airdates\nalready do. No per-user field, so the router's `private, max-age=300` stands.\n\nA show with no offers is ordinary (most of the catalog), so it is a 200 with\nan empty answer and the existence check is explicit, on `/cast`'s reasoning.\nWhatever renders this owes JustWatch a per-item credit\n(`catalog.models.WatchProvider`).",
+        "operationId": "get_show_watch_providers_route_shows__show_id__watch_providers_get",
+        "parameters": [
+          {
+            "name": "show_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Show Id"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$",
+              "default": "US",
+              "title": "Country"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShowWatchProvidersOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/shows/{show_id}/seasons/{number}/cast": {
       "get": {
         "tags": [
@@ -8685,6 +8739,45 @@
         ],
         "title": "ShowSummary"
       },
+      "ShowWatchProvidersOut": {
+        "properties": {
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/WatchProviderOut"
+            },
+            "type": "array",
+            "title": "Providers"
+          },
+          "purchasable": {
+            "type": "boolean",
+            "title": "Purchasable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "country",
+          "link",
+          "providers",
+          "purchasable"
+        ],
+        "title": "ShowWatchProvidersOut",
+        "description": "Where a show can be watched in one country (NEU-1061).\n\n`providers` holds streaming offers only (subscription, free, ad-supported),\neach provider once, families collapsed (`catalog/watch_providers.py`), in\nupstream's display order. `purchasable` says whether a buy or rent offer\nexists; the stores themselves are not listed. `link` is TMDB's watch page,\nnull when the show has no offer of any kind in the country.\n\nDisplaying this obliges a per-item JustWatch credit — see\n`catalog.models.WatchProvider`."
+      },
       "SignupRequest": {
         "properties": {
           "email": {
@@ -9450,6 +9543,37 @@
           "added_at"
         ],
         "title": "WatchNextEntry"
+      },
+      "WatchProviderOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image_medium": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Medium"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "image_medium"
+        ],
+        "title": "WatchProviderOut",
+        "description": "One streaming provider on the show page (NEU-1061). `name` is upstream's,\nverbatim; `image_medium` is the logo, composed by `catalog/images.py`."
       },
       "WatchedEntry": {
         "properties": {

@@ -45,6 +45,7 @@ twice.
 character as free text, so `catalog.character` has no image column at all.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
@@ -52,8 +53,9 @@ from pydantic import ConfigDict, Field
 
 from tvbf.api_schema import ApiSchema
 from tvbf.catalog import models as m
+from tvbf.catalog import watch_providers
 from tvbf.catalog.episodes import public_number
-from tvbf.catalog.images import PROFILE, medium_url, poster_urls, profile_urls, still_urls
+from tvbf.catalog.images import LOGO, PROFILE, medium_url, poster_urls, profile_urls, still_urls
 
 ALLOWED_SORT_KEYS = {
     "name",
@@ -406,6 +408,34 @@ class SeasonCastOut(ApiSchema):
 
     regulars: list[CastMemberOut]
     guests: list[CastMemberOut]
+
+
+class WatchProviderOut(ApiSchema):
+    """One streaming provider on the show page (NEU-1061). `name` is upstream's,
+    verbatim; `image_medium` is the logo, composed by `catalog/images.py`."""
+
+    id: int
+    name: str
+    image_medium: str | None = None
+
+
+class ShowWatchProvidersOut(ApiSchema):
+    """Where a show can be watched in one country (NEU-1061).
+
+    `providers` holds streaming offers only (subscription, free, ad-supported),
+    each provider once, families collapsed (`catalog/watch_providers.py`), in
+    upstream's display order. `purchasable` says whether a buy or rent offer
+    exists; the stores themselves are not listed. `link` is TMDB's watch page,
+    null when the show has no offer of any kind in the country.
+
+    Displaying this obliges a per-item JustWatch credit — see
+    `catalog.models.WatchProvider`.
+    """
+
+    country: str
+    link: str | None
+    providers: list[WatchProviderOut]
+    purchasable: bool
 
 
 class PersonOut(ApiSchema):
@@ -784,4 +814,60 @@ def build_person_credits(cast_rows, crew_rows, guest_rows, episode_crew_rows) ->
             )
             for episode, show, role in episode_crew_rows
         ],
+    )
+
+
+def build_show_watch_providers(
+    country: str, rows: Sequence[tuple[m.ShowWatchProvider, m.WatchProvider]]
+) -> ShowWatchProvidersOut:
+    """Every offer row of one show in one country, all five kinds, as the show
+    page reads it (NEU-1061, spec §3).
+
+    A provider holding two streaming kinds appears once, at the lowest
+    `display_priority` among its streaming rows; families collapse by
+    `watch_providers.collapse`. Order is that priority (nulls last), then
+    `lower(name)`, then `id`. Done here rather than in SQL because the worst case
+    is a few dozen rows.
+    """
+    link = next((offer.link for offer, _ in rows if offer.link), None)
+    purchasable = any(offer.offer_type in watch_providers.PURCHASE_KINDS for offer, _ in rows)
+
+    streaming: dict[int, tuple[m.WatchProvider, int | None]] = {}
+    for offer, provider in rows:
+        if offer.offer_type not in watch_providers.STREAMING_KINDS:
+            continue
+        priority = offer.display_priority
+        seen = streaming.get(provider.id)
+        if seen is not None and seen[1] is not None and (priority is None or seen[1] <= priority):
+            continue
+        streaming[provider.id] = (provider, priority)
+
+    shown = watch_providers.collapse(
+        provider.tmdb_id for provider, _ in streaming.values() if provider.tmdb_id is not None
+    )
+    kept = [
+        (provider, priority)
+        for provider, priority in streaming.values()
+        if provider.tmdb_id is None or provider.tmdb_id in shown
+    ]
+    kept.sort(
+        key=lambda pair: (
+            pair[1] is None,
+            pair[1] if pair[1] is not None else 0,
+            pair[0].name.lower(),
+            pair[0].id,
+        )
+    )
+    return ShowWatchProvidersOut(
+        country=country,
+        link=link,
+        providers=[
+            WatchProviderOut(
+                id=provider.id,
+                name=provider.name,
+                image_medium=medium_url(provider.logo_path, LOGO),
+            )
+            for provider, _ in kept
+        ],
+        purchasable=purchasable,
     )

@@ -11,6 +11,7 @@ from tvbf.catalog import models as m
 from tvbf.catalog.images import (
     BACKDROP,
     KINDS,
+    LOGO,
     POSTER,
     PROFILE,
     STILL,
@@ -48,6 +49,7 @@ def test_the_exposed_sizes_are_the_ones_this_ticket_chose(base_url):
     assert (STILL.medium, STILL.original) == ("w300", "original")
     assert (PROFILE.medium, PROFILE.original) == ("w185", "original")
     assert (BACKDROP.medium, BACKDROP.original) == ("w780", "original")
+    assert (LOGO.medium, LOGO.original) == ("w92", "original")
 
 
 def test_every_exposed_size_is_one_tmdb_actually_offers():
@@ -68,6 +70,15 @@ def test_a_size_upstream_does_not_offer_is_rejected_at_call_time_too():
     # A still size is wrong for a poster even though it is a real TMDB size.
     with pytest.raises(ValueError, match="not one of TMDB's poster sizes"):
         image_url("/abc.jpg", POSTER, "w300")
+
+
+def test_a_size_outside_the_recorded_logo_list_is_rejected(base_url):
+    """The logo kind (NEU-1061) gets the same guard. `w342` is a poster size the
+    CDN happens to serve for a logo too (measured 2026-12-10), but it is not in
+    TMDB's documented `logo_sizes`, so nothing may rely on it."""
+    with pytest.raises(ValueError, match="not one of TMDB's logo sizes"):
+        image_url("/l.png", LOGO, "w342")
+    assert medium_url("/l.png", LOGO) == f"{base_url}/w92/l.png"
 
 
 def test_a_size_upstream_does_not_offer_is_rejected_at_construction():
