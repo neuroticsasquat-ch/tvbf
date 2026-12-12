@@ -50,7 +50,7 @@ from tvbf.app.models import (
 from tvbf.catalog.models import Episode
 
 
-def show_ids_never_to_recommend(user_id: UUID) -> Select[tuple[int]]:
+def show_ids_never_to_recommend(user_id: UUID) -> Select[int]:
     """Every show this user must never be recommended, as a select.
 
     Four of the five branches are project spec §8's record sources — My Shows

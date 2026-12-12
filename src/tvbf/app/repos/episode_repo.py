@@ -156,7 +156,10 @@ async def latest_aired_per_show(
             .group_by(Episode.show_id)
         )
     ).all()
-    return {sid: t for sid, t in rows}
+    # Never None: every group holds at least one non-null `air_date` (the WHERE
+    # above), so `max` is non-null. 2.1 types `max` over a nullable column as
+    # nullable, and the guard says so without widening the return.
+    return {sid: t for sid, t in rows if t is not None}
 
 
 async def earliest_aired_unwatched_per_show(

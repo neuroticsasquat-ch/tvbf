@@ -171,7 +171,7 @@ async def rescuable_requests(db: AsyncSession) -> list[tuple[UUID, UUID]]:
         .where(_IS_RESCUABLE)
         .order_by(User.created_at, User.id)
     )
-    return [(request_id, user_id) for request_id, user_id in rows.tuples()]
+    return [(request_id, user_id) for request_id, user_id in rows]
 
 
 async def count_rescuable(db: AsyncSession) -> int:
@@ -219,7 +219,7 @@ async def count_states(db: AsyncSession, *, batch_id: UUID) -> dict[str, int]:
         .where(RecommendationBatchRequest.batch_id == batch_id)
         .group_by(RecommendationBatchRequest.state)
     )
-    return {state: count for state, count in rows.tuples()}
+    return {state: count for state, count in rows}
 
 
 async def has_succeeded_set_since(db: AsyncSession, *, user_id: UUID, since: datetime) -> bool:

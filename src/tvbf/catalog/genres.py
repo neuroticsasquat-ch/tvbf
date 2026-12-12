@@ -61,7 +61,7 @@ async def list_genres(session: AsyncSession) -> list[m.Genre]:
     return list(result.scalars().all())
 
 
-def shows_with_all_genres(names: Sequence[str]) -> Select[tuple[int]]:
+def shows_with_all_genres(names: Sequence[str]) -> Select[int]:
     """Show ids carrying *every* named genre — the AND semantics of `?genre=`.
 
     Two details differ from the `tvmaze` original, both because the filter's

@@ -101,6 +101,6 @@ async def list_for_admin(
         .offset((page - 1) * per_page)
     )
 
-    rows = list((await db.execute(stmt)).tuples().all())
+    rows = [(report, by, about) for report, by, about in await db.execute(stmt)]
     total = (await db.execute(count_stmt)).scalar_one()
     return rows, total
