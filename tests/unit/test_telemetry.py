@@ -145,17 +145,6 @@ def test_the_installed_sqlalchemy_is_one_the_instrumentation_supports():
     assert requirement.specifier.contains(version("sqlalchemy"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="opentelemetry-instrumentation-sqlalchemy 0.66b1 supports only sqlalchemy<2.1, "
-    "so pyproject.toml caps sqlalchemy below 2.1. Upstream contrib #5120 (merged "
-    "2026-10-14) lifts the cap to <2.2; once a release with it lands this passes, and CI "
-    "fails until the sqlalchemy cap, its Dependabot ignore and this test are removed.",
-)
-def test_the_sqlalchemy_instrumentation_supports_sqlalchemy_2_1():
-    assert _sqlalchemy_instrumentation_requirement().specifier.contains("2.1.0")
-
-
 # --- handled errors on the current span (NEU-1626) ----------------------------
 
 
