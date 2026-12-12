@@ -1784,7 +1784,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pywebpush", specifier = ">=2.5.0" },
     { name = "sentry-sdk", extras = ["fastapi"], specifier = ">=2.67.1" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.52,<2.1" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.52" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.52.1" },
 ]
 
