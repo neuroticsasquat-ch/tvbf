@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import groupby
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from sqlalchemy import and_, exists, false, or_, select
@@ -275,6 +275,9 @@ async def event_candidates(
         air_date,
         tmdb_air_date,
     ) in rows:
+        # The column is `Mapped[str]`: `ck_show_event_kind` holds it to these four,
+        # and `kind_flag` above admits only them.
+        kind = cast(ShowEventKind, kind)
         if not is_still_current(
             kind,
             new_value=new_value,

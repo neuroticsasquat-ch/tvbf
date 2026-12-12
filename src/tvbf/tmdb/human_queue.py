@@ -343,7 +343,7 @@ async def annotate(client: TMDBClient | None, rows: list[QueueRow]) -> list[dict
 
 async def _load_for_resolution(
     db: AsyncSession, show_id: int
-) -> Row[tuple[int, str, int | None, str | None]]:
+) -> Row[int, str, int | None, str | None]:
     """Lock the row and refuse the two cases a queue command must not touch."""
     row = (await db.execute(_LOCK_SHOW, {"id": show_id})).one_or_none()
     if row is None:

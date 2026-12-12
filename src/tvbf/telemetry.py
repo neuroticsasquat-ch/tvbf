@@ -28,6 +28,7 @@ from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
+from sentry_sdk.utils import get_error_message
 from sqlalchemy.exc import DBAPIError
 
 if TYPE_CHECKING:
@@ -130,14 +131,18 @@ def _before_breadcrumb(crumb: "Breadcrumb", hint: "BreadcrumbHint") -> "Breadcru
     return crumb
 
 
-def _caused_by_database(exc: BaseException | None) -> bool:
+def _exception_chain(exc: BaseException | None) -> list[BaseException]:
+    chain: list[BaseException] = []
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
-        if isinstance(exc, DBAPIError):
-            return True
+        chain.append(exc)
         seen.add(id(exc))
         exc = exc.__cause__ or exc.__context__
-    return False
+    return chain
+
+
+def _first_line(message: str) -> str:
+    return message.strip().split("\n", 1)[0]
 
 
 def _before_send(event: "Event", hint: "Hint") -> "Event | None":
@@ -151,15 +156,25 @@ def _before_send(event: "Event", hint: "Hint") -> "Event | None":
     of keeps only its first line, the driver's class and its primary message.
     Wrappers included, since one that quotes the database error carries the
     `DETAIL` along (NEU-2545).
+
+    The first line is taken from the exception's own `str()`, not from the
+    message the SDK sent, because the SDK prefers a `message` or `detail`
+    attribute to `str()`: SQLAlchemy 2.1's asyncpg error carries the driver's
+    `DETAIL` as `detail`, so the SDK sends the `DETAIL` alone, and its first
+    line is the value (NEU-1472). Each value is matched to its exception by the
+    message the SDK computes for it; one that matches none keeps its first line.
     """
     request: Any = event.get("request")
     if isinstance(request, dict):
         request.pop("query_string", None)
     exc_info = hint.get("exc_info")
-    if exc_info is not None and _caused_by_database(exc_info[1]):
+    chain = _exception_chain(exc_info[1] if exc_info is not None else None)
+    if any(isinstance(exc, DBAPIError) for exc in chain):
+        first_lines = {get_error_message(exc): _first_line(str(exc)) for exc in chain}
         for value in (event.get("exception") or {}).get("values", []):
-            if isinstance(value.get("value"), str):
-                value["value"] = value["value"].strip().split("\n", 1)[0]
+            sent = value.get("value")
+            if isinstance(sent, str):
+                value["value"] = first_lines.get(sent, _first_line(sent))
     return event
 
 

@@ -135,7 +135,7 @@ async def snapshot_tracked_show(session: AsyncSession, *, tmdb_id: int) -> ShowS
         # `record_transitions` resolves to, or the comparison could flap.
         .order_by(m.Season.id.desc())
     )
-    return ShowSnapshot(status=show.status, premieres=dict(seasons.tuples().all()))
+    return ShowSnapshot(status=show.status, premieres=dict(seasons.all()))
 
 
 async def record_transitions(
@@ -163,7 +163,7 @@ async def record_transitions(
             .order_by(m.Season.id.desc())
         )
         # Descending, so the lowest id is the one left standing in the dict.
-        season_ids = dict(rows.tuples().all())
+        season_ids = dict(rows.all())
 
     await record_events(
         session,

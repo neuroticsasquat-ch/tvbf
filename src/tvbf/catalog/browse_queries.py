@@ -87,7 +87,7 @@ _SORT_EXPRS = {
 }
 
 
-def _shows_on_networks(network_ids: list[int]) -> Select[tuple[int]]:
+def _shows_on_networks(network_ids: list[int]) -> Select[int]:
     """Show ids carrying *any* of the named networks — the OR semantics `?network=`
     has always had, expressed as a semi-join now that the FK lives on a join table."""
     return select(m.ShowNetwork.show_id).where(m.ShowNetwork.network_id.in_(network_ids))
@@ -180,7 +180,7 @@ async def list_show_offers(
         .join(m.WatchProvider, m.WatchProvider.id == m.ShowWatchProvider.provider_id)
         .where(m.ShowWatchProvider.show_id == show_id, m.ShowWatchProvider.country_code == country)
     )
-    return [(offer, provider) for offer, provider in result.tuples()]
+    return [(offer, provider) for offer, provider in result]
 
 
 async def get_episode(session: AsyncSession, episode_id: int) -> m.Episode | None:
@@ -472,7 +472,7 @@ async def list_show_cast(
             m.Character.id.asc(),
         )
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_show_guest_cast(
@@ -508,7 +508,7 @@ async def list_show_guest_cast(
             m.ShowCast.id.asc(),
         )
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def _list_show_crew(
@@ -542,7 +542,7 @@ async def _list_show_crew(
         .where(m.ShowCrew.show_id == show_id, is_series if series else ~is_series)
         .order_by(_CREW_COUNT_DESC, m.CrewRole.job.asc(), m.ShowCrew.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_show_crew(
@@ -573,7 +573,7 @@ async def list_season_regulars(
         .where(m.SeasonCast.season_id == season.id)
         .order_by(func.coalesce(m.SeasonCast.billing_order, _LAST).asc(), m.SeasonCast.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_season_guests(
@@ -624,7 +624,7 @@ async def list_season_guests(
             m.Character.id.asc(),
         )
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_season_crew(
@@ -652,7 +652,7 @@ async def list_season_crew(
         .join(m.CrewRole, m.CrewRole.id == crew.c.role_id)
         .order_by(crew.c.episodes.desc(), m.CrewRole.job.asc(), m.Person.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_episode_guest_cast(
@@ -676,7 +676,7 @@ async def list_episode_guest_cast(
             m.EpisodeGuestCast.id.asc(),
         )
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_episode_crew(
@@ -698,7 +698,7 @@ async def list_episode_crew(
         .where(m.EpisodeCrew.episode_id == episode_id)
         .order_by(m.CrewRole.job.asc(), m.EpisodeCrew.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def get_person(session: AsyncSession, person_id: int) -> m.Person | None:
@@ -779,7 +779,7 @@ async def list_person_cast_credits(
         )
         .order_by(held.c.last_credited.desc().nulls_last(), m.Show.id.asc(), m.Character.id.asc())
     )
-    rows = (await session.execute(stmt)).tuples().all()
+    rows = (await session.execute(stmt)).all()
     # `array_agg(DISTINCT …)` promises no order; the contract is ascending.
     return [(show, char, count, sorted(seasons), last) for show, char, count, seasons, last in rows]
 
@@ -815,7 +815,7 @@ async def list_person_crew_credits(
         # the credit id keeps even identical jobs stable.
         .order_by(*_CREDIT_SHOW_ORDER, m.CrewRole.job.asc(), m.ShowCrew.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_person_guest_credits(
@@ -836,7 +836,7 @@ async def list_person_guest_credits(
         .where(m.EpisodeGuestCast.person_id == person_id)
         .order_by(*_CREDIT_EPISODE_ORDER, m.EpisodeGuestCast.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 async def list_person_episode_crew_credits(
@@ -858,7 +858,7 @@ async def list_person_episode_crew_credits(
         .where(m.EpisodeCrew.person_id == person_id)
         .order_by(*_CREDIT_EPISODE_ORDER, m.CrewRole.job.asc(), m.EpisodeCrew.id.asc())
     )
-    return list((await session.execute(stmt)).tuples().all())
+    return list((await session.execute(stmt)).all())
 
 
 def _strip_punct_space(token: str) -> str:
