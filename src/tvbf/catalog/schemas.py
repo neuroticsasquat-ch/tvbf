@@ -423,7 +423,7 @@ class ShowWatchProvidersOut(ApiSchema):
     """Where a show can be watched in one country (NEU-1061).
 
     `providers` holds streaming offers only (subscription, free, ad-supported),
-    each provider once, families collapsed (`catalog/watch_providers.py`), in
+    each service once under its own name (`catalog/watch_providers.py`), in
     upstream's display order. `purchasable` says whether a buy or rent offer
     exists; the stores themselves are not listed. `link` is TMDB's watch page,
     null when the show has no offer of any kind in the country.
@@ -823,40 +823,45 @@ def build_show_watch_providers(
     """Every offer row of one show in one country, all five kinds, as the show
     page reads it (NEU-1061, spec §3).
 
-    A provider holding two streaming kinds appears once, at the lowest
-    `display_priority` among its streaming rows; families collapse by
-    `watch_providers.collapse`. Order is that priority (nulls last), then
-    `lower(name)`, then `id`. Done here rather than in SQL because the worst case
-    is a few dozen rows.
+    One entry per **service name** (`watch_providers.display_name`): a family's
+    members, and a service beside a store's copy of it, are one entry under the
+    service's name. The entry's priority is the lowest `display_priority` among
+    the streaming rows it stands for; its id and logo are its most preferred
+    member's (`watch_providers.preference`). Order is that priority (nulls
+    last), then `lower(name)`, then `id`. Done here rather than in SQL because
+    the worst case is a few dozen rows.
     """
     link = next((offer.link for offer, _ in rows if offer.link), None)
     purchasable = any(offer.offer_type in watch_providers.PURCHASE_KINDS for offer, _ in rows)
 
-    streaming: dict[int, tuple[m.WatchProvider, int | None]] = {}
+    # name.casefold() -> (chosen provider, its preference, the entry's priority)
+    entries: dict[str, tuple[m.WatchProvider, int, int | None]] = {}
     for offer, provider in rows:
         if offer.offer_type not in watch_providers.STREAMING_KINDS:
             continue
+        key = watch_providers.display_name(provider.tmdb_id, provider.name).casefold()
+        rank = watch_providers.preference(provider.tmdb_id, provider.name)
         priority = offer.display_priority
-        seen = streaming.get(provider.id)
-        if seen is not None and seen[1] is not None and (priority is None or seen[1] <= priority):
-            continue
-        streaming[provider.id] = (provider, priority)
+        held = entries.get(key)
+        if held is not None:
+            held_provider, held_rank, held_priority = held
+            if (held_rank, held_provider.id) < (rank, provider.id):
+                provider, rank = held_provider, held_rank
+            if priority is None or (held_priority is not None and held_priority < priority):
+                priority = held_priority
+        entries[key] = (provider, rank, priority)
 
-    shown = watch_providers.collapse(
-        provider.tmdb_id for provider, _ in streaming.values() if provider.tmdb_id is not None
-    )
-    kept = [
-        (provider, priority)
-        for provider, priority in streaming.values()
-        if provider.tmdb_id is None or provider.tmdb_id in shown
-    ]
-    kept.sort(
-        key=lambda pair: (
-            pair[1] is None,
-            pair[1] if pair[1] is not None else 0,
-            pair[0].name.lower(),
-            pair[0].id,
-        )
+    shown = sorted(
+        (
+            (watch_providers.display_name(provider.tmdb_id, provider.name), provider, priority)
+            for provider, _, priority in entries.values()
+        ),
+        key=lambda entry: (
+            entry[2] is None,
+            entry[2] if entry[2] is not None else 0,
+            entry[0].lower(),
+            entry[1].id,
+        ),
     )
     return ShowWatchProvidersOut(
         country=country,
@@ -864,10 +869,10 @@ def build_show_watch_providers(
         providers=[
             WatchProviderOut(
                 id=provider.id,
-                name=provider.name,
+                name=name,
                 image_medium=medium_url(provider.logo_path, LOGO),
             )
-            for provider, _ in kept
+            for name, provider, _ in shown
         ],
         purchasable=purchasable,
     )

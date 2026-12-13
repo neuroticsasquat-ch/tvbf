@@ -3447,7 +3447,7 @@ export interface components {
      * @description Where a show can be watched in one country (NEU-1061).
      *
      *     `providers` holds streaming offers only (subscription, free, ad-supported),
-     *     each provider once, families collapsed (`catalog/watch_providers.py`), in
+     *     each service once under its own name (`catalog/watch_providers.py`), in
      *     upstream's display order. `purchasable` says whether a buy or rent offer
      *     exists; the stores themselves are not listed. `link` is TMDB's watch page,
      *     null when the show has no offer of any kind in the country.

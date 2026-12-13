@@ -180,8 +180,8 @@ header, per-user fields and status codes.
   `/episodes/{id}`, `/genres`, `/networks`, `/shows/{id}/similar`, `/trending`, `/anticipated`,
   `/shows/{id}/cast`, `/shows/{id}/guest-cast`, `/shows/{id}/crew`, `/shows/{id}/episode-crew`,
   `/shows/{id}/seasons/{n}/cast`, `/shows/{id}/seasons/{n}/crew`, `/shows/{id}/watch-providers`
-  (NEU-1061; streaming offers only, families collapsed, per-item JustWatch credit owed by whatever
-  renders it), `/people`, `/people/{id}`, `/people/{id}/credits`,
+  (NEU-1061; streaming offers only, each service once under its own name, per-item JustWatch
+  credit owed by whatever renders it), `/people`, `/people/{id}`, `/people/{id}/credits`,
   `/episodes/{id}/guest-cast`, `/episodes/{id}/crew`.
 - **Auth** — cookie session + CSRF; session cookie is httpOnly, scoped to `.tvbf.localhost`; CSRF token
   returned in the body and required on mutating `/me/*` via `X-CSRF-Token`: `POST /signup` (invite code
@@ -376,7 +376,7 @@ src/tvbf/
     runs.py            # ingest_run CRUD helpers — read by the TMDB pass, the delta and the admin router
     images.py          # the one TMDB path -> URL composition + the recorded size mapping (NEU-1063, ADR-0010); the `LOGO` kind for watch-provider logos (NEU-1061)
     genres.py          # the verbatim TMDB genre vocabulary + the four browse genre queries (NEU-1064, ADR-0011)
-    watch_providers.py # the show page's watch providers (NEU-1061): the streaming and purchase offer kinds, `FAMILIES` (TMDB ids per provider family, in preference order) and `collapse`, which keeps each family's first *listed* member
+    watch_providers.py # the show page's watch providers (NEU-1061): the streaming and purchase offer kinds, `FAMILIES` (each a service's name and its TMDB ids, in preference order) and `display_name`, which names any provider by the service that carries the show, never the store reselling it
     offsets.py         # the airdate offset: the override rule, the corrected/raw pair every writer sets, the projection onto stored rows (NEU-1145)
     schemas.py         # the API's response models + ShowFilters + ALLOWED_SORT_KEYS + every catalog-row -> payload builder (NEU-1047)
     browse_queries.py  # browse/search/credits query layer (list_shows, AKA-aware search, hydrate_show_refs, ...) (NEU-1047)
