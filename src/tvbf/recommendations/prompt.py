@@ -167,6 +167,36 @@ def build_prompt(payload_json: str) -> Prompt:
     return Prompt(system=INSTRUCTION, user=payload_json)
 
 
+OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "recommendations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "release_year": {"type": "integer"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["title", "release_year", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["recommendations"],
+    "additionalProperties": False,
+}
+"""§7's output contract as a JSON schema: the shape `INSTRUCTION` asks for and
+`parse_suggestions` reads, kept beside it so the two cannot drift apart.
+
+Claude has no JSON mode, so its request carries this as a structured-output
+format (`output_config.format`, NEU-3016); the DeepInfra request does not send
+it. It cannot fix the count at `RECOMMENDATION_COUNT` — the provider supports
+no `minItems` above 1 — so the instruction asks for the count, as it always has.
+"""
+
+
 def parse_suggestions(parsed: Mapping[str, Any]) -> tuple[list[Suggestion], list[Any]]:
     """The usable recommendations in the model's own order, and what was dropped.
 
