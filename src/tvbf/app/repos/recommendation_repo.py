@@ -36,10 +36,13 @@ from sqlalchemy.sql.expression import ScalarSelect
 from tvbf.app.models import (
     SET_STATUS_SUCCEEDED,
     UserRecommendation,
+    UserRecommendationAnchor,
     UserRecommendationSet,
+    UserShowRating,
 )
 from tvbf.catalog.models import Show
 from tvbf.recommendations import exclusion
+from tvbf.recommendations.taste import NOT_LIKED_STARS
 
 
 def _current_set_id(user_id: UUID) -> ScalarSelect[UUID]:
@@ -149,6 +152,9 @@ class NewRecommendation:
     """The raw dressed title this row was recovered from, on the rare row that
     was (NEU-1173). Defaulted because it is NULL on every ordinary row and a
     caller that has never heard of the fallback should not have to say so."""
+    anchors: tuple[int, ...] = ()
+    """The checked show ids this row is attributed to, in the model's order
+    (NEU-3033). `write_set` stores them as `position` 1 to 3."""
 
 
 async def write_set(
@@ -197,18 +203,57 @@ async def write_set(
     # `models.py` declares no `relationship()` anywhere — SQLAlchemy's unit of
     # work does not infer FK-based insert order without one.
     await session.flush()
-    session.add_all(
-        [
-            UserRecommendation(
-                set_id=recommendation_set.id,
-                rank=rank,
-                show_id=row.show_id,
-                reason=row.reason,
-                matched_via=row.matched_via,
-                recovered_from=row.recovered_from,
-            )
-            for rank, row in enumerate(recommendations, start=1)
-        ]
-    )
+    written = [
+        UserRecommendation(
+            set_id=recommendation_set.id,
+            rank=rank,
+            show_id=row.show_id,
+            reason=row.reason,
+            matched_via=row.matched_via,
+            recovered_from=row.recovered_from,
+        )
+        for rank, row in enumerate(recommendations, start=1)
+    ]
+    session.add_all(written)
     await session.flush()
+    # A second flush for the same reason as the first: the anchor rows need the
+    # recommendation ids, and there is no `relationship()` to order the inserts.
+    anchor_rows = [
+        UserRecommendationAnchor(recommendation_id=rec.id, position=position, show_id=show_id)
+        for rec, row in zip(written, recommendations, strict=True)
+        for position, show_id in enumerate(row.anchors, start=1)
+    ]
+    if anchor_rows:
+        session.add_all(anchor_rows)
+        await session.flush()
     return recommendation_set
+
+
+async def list_anchors(
+    session: AsyncSession, *, recommendation_id: UUID, user_id: UUID
+) -> list[Show]:
+    """One recommendation's anchors in `position` order, minus any since rated down.
+
+    A set is a weekly snapshot, and the one change to the viewer's history that
+    would make "Because you liked X" visibly false within the week is rating X at
+    or below `taste.NOT_LIKED_STARS`. Any other change moves the payload's hash,
+    so the next set replaces the anchors anyway (NEU-3033 §6). Not filtered for
+    `adult` or `deleted_upstream_at`: anchors are the viewer's own shows.
+    """
+    rated_down = select(UserShowRating.show_id).where(
+        UserShowRating.user_id == user_id,
+        UserShowRating.stars <= NOT_LIKED_STARS,
+    )
+    return list(
+        (
+            await session.execute(
+                select(Show)
+                .join(UserRecommendationAnchor, UserRecommendationAnchor.show_id == Show.id)
+                .where(
+                    UserRecommendationAnchor.recommendation_id == recommendation_id,
+                    Show.id.not_in(rated_down),
+                )
+                .order_by(UserRecommendationAnchor.position)
+            )
+        ).scalars()
+    )

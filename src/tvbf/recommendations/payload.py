@@ -101,10 +101,10 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.repos import show_repo
-from tvbf.recommendations import exclusion
+from tvbf.recommendations import anchors, exclusion
 from tvbf.recommendations.taste import TasteLabel, TasteSignal, taste_for_user
 
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 """The version of the request/response contract this payload is hashed against (§9.1).
 
 It lives here because the hash needs one and the hash is this module's. **Bump it
@@ -131,6 +131,10 @@ model reasoning *from* those justification clauses rather than merely obeying th
 imperative, so a model finding something in `exclude` it is confident the user
 has not seen has a plausible route to deciding the premise does not apply.
 Dismissal is permanent, so that failure is the expensive one.
+
+Version 6 asks for `because`, the liked titles each pick is attributed to
+(NEU-3033), and bumps for the ordinary reason: a new clause in the instruction
+and a new field in the output contract. It regenerates the whole cohort once.
 """
 
 COLUMNS = ("title", "year", "pct", "stars")
@@ -184,6 +188,13 @@ class TastePayload:
     Reported rather than derived so `--dry-run` can say how much of the exclusion
     set the model can actually see. It is **not** `len(excluded_show_ids)`: the
     tier rows are excluded too, and they are visible as themselves.
+    """
+    anchor_candidates: anchors.AnchorCandidates = anchors.AnchorCandidates()
+    """The shows an answer to this payload may name as anchors (NEU-3033).
+
+    Built from the signals and titles compiled here, so the synchronous side gets
+    them for no extra query. Not in the JSON or the hash: it is derived from the
+    same signals.
     """
 
     @property
@@ -265,6 +276,7 @@ async def build_payload(
         interested_before_cap=interested_before_cap,
         excluded_show_ids=excluded,
         excluded_row_count=len(excluded_rows),
+        anchor_candidates=anchors.candidates_from(signals, titles),
     )
 
 

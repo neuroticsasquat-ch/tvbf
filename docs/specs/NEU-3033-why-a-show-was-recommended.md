@@ -165,7 +165,8 @@ strength rule (§3) and the match.
 AnchorCandidates   # folded title -> tuple of show ids, built from strong LIKED rows only
 candidates_from(signals, titles) -> AnchorCandidates   # pure; signals from taste_for_user, titles from show_repo.titles_for_ids
 load_candidates(db, user_id) -> AnchorCandidates      # taste_for_user + titles_for_ids, for collect
-match(db, offered: Sequence[str], candidates) -> tuple[int, ...]
+match_each(db, offered: Sequence[Sequence[str]], candidates) -> list[tuple[int, ...]]  # every row's list, one fold
+keep(matched, *, recommended_show_id) -> tuple[int, ...]                              # drop the show itself, cap at 3
 ```
 
 **Matching.** The offered strings are folded by Postgres in one round trip
@@ -176,7 +177,9 @@ candidates:
 - Exactly one show id: kept.
 - None: dropped. The model named something that isn't a strong liked row.
 - More than one: dropped. Two of the user's liked shows fold alike, e.g. the
-  UK and US *Shameless*. The model sends no year, and attributing a pick to the
+  UK and US *Shameless*. Every LIKED show counts here, strong or not, because
+  every one is a `liked` row the model can see; only then must the one match
+  be strong. The model sends no year, and attributing a pick to the
   wrong one is the false statement this design exists to prevent.
 
 After matching, duplicates collapse (first position wins), the recommended
@@ -395,8 +398,9 @@ that need the next weekly batch are NEU-3034's.
 
 - [ ] `tests/unit/recommendations/test_prompt.py`: `parse_suggestions` reads
       `because`, and drops nothing when `because` is missing, not a list,
-      holds non-strings or holds blanks. The three recorded fixtures still
-      parse, with `because == ()` on every suggestion.
+      holds non-strings or holds blanks. The two recorded JSON fixtures still
+      parse, with `because == ()` on every suggestion (the third,
+      `malformed.json`, is not JSON by design).
 - [ ] `tests/unit/recommendations/test_anchors.py` (new): `is_strong` accepts
       stars ≥ 3.5 or pct ≥ 50, and rejects a LIKED-by-membership-only signal.
 - [ ] `tests/integration/recommendations/test_anchors.py` (new): `match` keeps an
@@ -448,7 +452,7 @@ that need the next weekly batch are NEU-3034's.
 |---|---|
 | `src/tvbf/recommendations/prompt.py` | `INSTRUCTION` clause, `OUTPUT_SCHEMA.because`, `Suggestion.because`, lenient parse |
 | `src/tvbf/recommendations/payload.py` | `PROMPT_VERSION = "6"`, `TastePayload.anchor_candidates` |
-| `src/tvbf/recommendations/anchors.py` | new: `is_strong`, `AnchorCandidates`, `candidates_from`, `load_candidates`, `match` |
+| `src/tvbf/recommendations/anchors.py` | new: `is_strong`, `AnchorCandidates`, `candidates_from`, `load_candidates`, `match_each`, `keep` |
 | `src/tvbf/recommendations/answer.py` | `read_response` / `resolve_all` take `anchor_candidates`, summary line |
 | `src/tvbf/recommendations/synchronous.py`, `cohort.py` | pass candidates (payload's / `load_candidates`) |
 | `src/tvbf/app/repos/recommendation_repo.py` | `NewRecommendation.anchors`, `write_set` writes them, `list_anchors(recommendation_id, user_id)` |

@@ -11,6 +11,7 @@ and because AC 1 is naturally one test that dismisses and then refetches.
 """
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -22,6 +23,7 @@ from tvbf.app.models import (
     SET_STATUS_SUCCEEDED,
     ActivityEvent,
     UserRecommendation,
+    UserRecommendationAnchor,
     UserRecommendationDismissal,
     UserRecommendationSet,
     UserShowRating,
@@ -597,3 +599,158 @@ async def test_a_dismissal_does_not_reach_any_other_surface(authed_client, sessi
     assert dismissed.id in [item["id"] for item in trending.json()["shows"]]
     assert [item["id"] for item in similar.json()] == [dismissed.id]
     assert upcoming.id in [item["id"] for item in anticipated.json()]
+
+
+# ---------------------------------------------------------------------------
+# GET /me/recommendations/{show_id} — the show page's reason line (NEU-3033)
+# ---------------------------------------------------------------------------
+
+
+async def _anchored(session, rec_set, *, rank: int, show: Show, anchors: list[Show]) -> None:
+    rec = UserRecommendation(
+        set_id=rec_set.id,
+        rank=rank,
+        show_id=show.id,
+        reason=f"Reason {rank}",
+        matched_via=MATCHED_VIA_NAME,
+    )
+    session.add(rec)
+    await session.flush()
+    session.add_all(
+        [
+            UserRecommendationAnchor(recommendation_id=rec.id, position=position, show_id=a.id)
+            for position, a in enumerate(anchors, start=1)
+        ]
+    )
+    await session.flush()
+
+
+@pytest.mark.asyncio
+async def test_reason_requires_auth():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as c:
+        r = await c.get("/me/recommendations/1")
+    assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_reason_404s_only_for_a_show_that_does_not_exist(authed_client):
+    r = await authed_client.get("/me/recommendations/999999999")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_reason_without_a_set_is_200_not_recommended_and_not_cached(authed_client, session):
+    show = await _show(session, 813001, "Anything")
+    await session.commit()
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    assert r.status_code == 200
+    assert r.json() == {"recommended": False, "because": []}
+    assert r.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.asyncio
+async def test_reason_names_the_anchors_in_position_order(authed_client, session):
+    user = authed_client.user  # type: ignore[attr-defined]
+    show = await _show(session, 813010, "Broadchurch")
+    liked = [
+        await _show(session, 813011, "Line of Duty"),
+        await _show(session, 813012, "Happy Valley"),
+    ]
+    rec_set = await _set(session, user)
+    await _anchored(session, rec_set, rank=1, show=show, anchors=[liked[1], liked[0]])
+    await session.commit()
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    body = r.json()
+    assert body["recommended"] is True
+    assert [ref["name"] for ref in body["because"]] == ["Happy Valley", "Line of Duty"]
+    assert set(body["because"][0]) == {"id", "name", "image_medium", "premiered"}
+
+
+@pytest.mark.asyncio
+async def test_a_recommendation_with_no_anchors_is_still_recommended(authed_client, session):
+    """D8: every set written before version 6 reads "Recommended for you"."""
+    user = authed_client.user  # type: ignore[attr-defined]
+    show = await _show(session, 813020, "Unanchored")
+    rec_set = await _set(session, user)
+    await _rec(session, rec_set, rank=1, show=show)
+    await session.commit()
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    assert r.json() == {"recommended": True, "because": []}
+
+
+@pytest.mark.asyncio
+async def test_only_the_grids_twelve_count(authed_client, session):
+    """D6: rank 13 is in the set but not on the grid, so it gets no line, until a
+    show above it is added to My Shows and it is promoted."""
+    user = authed_client.user  # type: ignore[attr-defined]
+    rec_set = await _set(session, user)
+    shows = []
+    for rank in range(1, 14):
+        show = await _show(session, 813100 + rank, f"Ranked {rank:02d}")
+        await _rec(session, rec_set, rank=rank, show=show)
+        shows.append(show)
+    await session.commit()
+
+    assert (await authed_client.get(f"/me/recommendations/{shows[12].id}")).json() == {
+        "recommended": False,
+        "because": [],
+    }
+
+    session.add(UserShowWatch(user_id=user.id, show_id=shows[0].id))
+    await session.commit()
+
+    added = await authed_client.get(f"/me/recommendations/{shows[0].id}")
+    promoted = await authed_client.get(f"/me/recommendations/{shows[12].id}")
+    assert added.json()["recommended"] is False
+    assert promoted.json()["recommended"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_dismissed_show_is_not_recommended(authed_client, session):
+    user = authed_client.user  # type: ignore[attr-defined]
+    show = await _show(session, 813030, "Dismissed")
+    rec_set = await _set(session, user)
+    await _rec(session, rec_set, rank=1, show=show)
+    await session.commit()
+    assert (await authed_client.post(f"/me/recommendations/{show.id}/dismiss")).status_code == 204
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    assert r.json()["recommended"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_anchor_rated_down_since_the_set_was_written_is_omitted(authed_client, session):
+    """§6: the one change that would make the line visibly false within the week."""
+    user = authed_client.user  # type: ignore[attr-defined]
+    show = await _show(session, 813040, "Recommended")
+    kept = await _show(session, 813041, "Still Liked")
+    soured = await _show(session, 813042, "Gone Off It")
+    rec_set = await _set(session, user)
+    await _anchored(session, rec_set, rank=1, show=show, anchors=[soured, kept])
+    session.add(UserShowRating(user_id=user.id, show_id=soured.id, stars=Decimal("2.0")))
+    await session.commit()
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    assert [ref["id"] for ref in r.json()["because"]] == [kept.id]
+
+
+@pytest.mark.asyncio
+async def test_another_users_set_never_answers_for_the_viewer(authed_client, session, make_user):
+    other = await make_user(email="other-reason@example.com", display_name="Other")
+    show = await _show(session, 813050, "Theirs")
+    rec_set = await _set(session, other)
+    await _rec(session, rec_set, rank=1, show=show)
+    await session.commit()
+
+    r = await authed_client.get(f"/me/recommendations/{show.id}")
+
+    assert r.json()["recommended"] is False

@@ -3326,6 +3326,49 @@
         }
       }
     },
+    "/me/recommendations/{show_id}": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Get Recommendation Reason",
+        "description": "Whether this show is on the viewer's grid, and why (NEU-3033).\n\nThe show page's \"Because you liked X, Y and Z\" line. `200` whether or not\nthe show is recommended, because \"not recommended\" is the answer for almost\nevery show page and the grid's route answers an empty list on the same\nterms. `404` only for a show id no `catalog.show` row has.\n\n`private, no-store`: the answer changes with every My Shows, rating, watch\nand dismiss mutation, none of which can invalidate a browser cache.",
+        "operationId": "get_recommendation_reason_me_recommendations__show_id__get",
+        "parameters": [
+          {
+            "name": "show_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Show Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationReasonOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/me/recommendations/{show_id}/dismiss": {
       "post": {
         "tags": [
@@ -7853,6 +7896,29 @@
         ],
         "title": "RecommendationOut",
         "description": "One suggestion: a `ShowSummary` **flattened**, plus its rank (NEU-1112).\n\nFlattened rather than nested under a `show` key, unlike every other entry\nshape in this module. Those carry per-show *progress* — watched counts, a\nnext episode — which is a second object with its own identity; a\nrecommendation carries a position, and nesting would cost the frontend a\nwrapper type for nothing when `ShowGrid` and `ShowCard` already take a\n`ShowSummary`.\n\n`rank` is the model's own ordering, carried through so a client can display\nit and so \"the order is the ranking\" survives a client that re-serializes\nthe list.\n\n**`reason` is deliberately not here, and it is still asked for and still\nstored.** The card has one truncated 10px line for it, which is not enough\nroom for a sentence, so serving it only put model-authored prose on the wire\nfor nobody to read. It stays in `app.user_recommendation.reason` and in the\nset's `raw_response`, because removing it from the *prompt* is a different\nand riskier change: `reason` is where the model puts its explanations, and a\n2026-08-17 production run showed what happens when it has nowhere to put\nthem — they land in `title`, which resolves to nothing (see\n`recommendations/prompt.INSTRUCTION`). Cheap insurance at ~1,100 output\ntokens a call."
+      },
+      "RecommendationReasonOut": {
+        "properties": {
+          "recommended": {
+            "type": "boolean",
+            "title": "Recommended"
+          },
+          "because": {
+            "items": {
+              "$ref": "#/components/schemas/ShowRef"
+            },
+            "type": "array",
+            "title": "Because",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "recommended",
+          "because"
+        ],
+        "title": "RecommendationReasonOut",
+        "description": "The `GET /me/recommendations/{show_id}` body (NEU-3033).\n\n`recommended` is whether the show is on the viewer's grid right now: the same\ntwelve `GET /me/recommendations` serves. `because` is the shows the model\nattributed it to, each checked against the viewer's history, in the model's\norder; empty when the show is not recommended, and possibly empty when it is,\nwhich the show page renders as \"Recommended for you\"."
       },
       "RecommendationsOut": {
         "properties": {

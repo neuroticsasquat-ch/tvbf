@@ -17,6 +17,7 @@ import asyncio
 import json
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -34,7 +35,9 @@ from tvbf.app.models import (
     RecommendationBatchRequest,
     User,
     UserRecommendation,
+    UserRecommendationAnchor,
     UserRecommendationSet,
+    UserShowRating,
     UserShowWatch,
 )
 from tvbf.app.repos import recommendation_batch_repo as batches
@@ -633,9 +636,9 @@ class TestCollect:
         read = []
         original = answer.read_response
 
-        async def spy(db, response, *, excluded_show_ids):
+        async def spy(db, response, **kwargs):
             read.append(response)
-            return await original(db, response, excluded_show_ids=excluded_show_ids)
+            return await original(db, response, **kwargs)
 
         monkeypatch.setattr(answer, "read_response", spy)
 
@@ -727,10 +730,10 @@ class TestCollect:
         }
         original = answer.read_response
 
-        async def flaky(db, response, *, excluded_show_ids):
+        async def flaky(db, response, **kwargs):
             if response.parsed["recommendations"][0]["title"] == "Shōgun":
                 raise RuntimeError("resolution fell over")
-            return await original(db, response, excluded_show_ids=excluded_show_ids)
+            return await original(db, response, **kwargs)
 
         monkeypatch.setattr(answer, "read_response", flaky)
 
@@ -764,6 +767,58 @@ class TestCollect:
             )
         ).scalars()
         assert list(shows) == [CANDIDATE + 1]
+
+    async def test_anchors_are_matched_against_the_history_at_collect(
+        self, session, catalog, provider, fake
+    ):
+        """NEU-3033, B11's rule for anchors: a show unrated between submit and
+        collect is no longer a strong liked show, so it is not stored."""
+        (user,) = await _users(session, 1)
+        session.add_all(
+            [
+                UserShowRating(user_id=user.id, show_id=TRACKED, stars=Decimal("4.0")),
+                UserShowRating(user_id=user.id, show_id=TRACKED + 1, stars=Decimal("4.5")),
+            ]
+        )
+        await session.commit()
+        assert await _submit(provider, fake) == 0
+        await session.execute(
+            delete(UserShowRating).where(
+                UserShowRating.user_id == user.id, UserShowRating.show_id == TRACKED + 1
+            )
+        )
+        await session.commit()
+        parsed = {
+            "recommendations": [
+                {
+                    "title": "Dark",
+                    "release_year": 2017,
+                    "reason": "You will like it.",
+                    "because": ["Tracked Show 1", "Tracked Show 0"],
+                }
+            ]
+        }
+        fake.results = {
+            str((await _requests(session))[user.id].id): LLMResponse(
+                parsed=parsed, text=json.dumps(parsed), input_tokens=1, output_tokens=1
+            )
+        }
+
+        assert await _collect(provider, fake) == 0
+
+        (written,) = await _sets(session, user.id)
+        anchors = (
+            await session.execute(
+                select(UserRecommendationAnchor.show_id)
+                .join(
+                    UserRecommendation,
+                    UserRecommendation.id == UserRecommendationAnchor.recommendation_id,
+                )
+                .where(UserRecommendation.set_id == written.id)
+                .order_by(UserRecommendationAnchor.position)
+            )
+        ).scalars()
+        assert list(anchors) == [TRACKED]
 
     async def test_an_answer_for_a_deleted_account_is_dropped(
         self, session, catalog, provider, fake

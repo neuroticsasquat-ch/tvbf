@@ -27,6 +27,7 @@ import { ShowCastList, ShowGuestCastList } from "@/components/CastList";
 import { ShowCrewList, ShowEpisodeCrewList } from "@/components/CrewList";
 import { SimilarShows } from "@/components/SimilarShows";
 import { WhereToWatch } from "@/components/WhereToWatch";
+import { RecommendationReason } from "@/components/RecommendationReason";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMyShows, useSeasonProgress, useShowRating } from "@/api/me";
 import { Tv } from "lucide-react";
@@ -186,6 +187,8 @@ export function ShowDetailPage() {
           />
         </section>
       ) : null}
+
+      {user ? <RecommendationReason showId={show.id} /> : null}
 
       <WhereToWatch showId={show.id} />
 

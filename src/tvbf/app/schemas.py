@@ -9,7 +9,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field, field_val
 from tvbf.api_schema import ApiSchema
 from tvbf.app.handles import RESERVED_HANDLES
 from tvbf.app.models import User
-from tvbf.catalog.schemas import EpisodeOut, ShowSummary
+from tvbf.catalog.schemas import EpisodeOut, ShowRef, ShowSummary
 
 # NEU-1194. An `@` and a later dot inside one whitespace-free run, with a
 # non-`@` character on each side. Deliberately narrower than "contains `@` with
@@ -491,6 +491,20 @@ class RecommendationsOut(ApiSchema):
     """
 
     recommendations: list[RecommendationOut] = []
+
+
+class RecommendationReasonOut(ApiSchema):
+    """The `GET /me/recommendations/{show_id}` body (NEU-3033).
+
+    `recommended` is whether the show is on the viewer's grid right now: the same
+    twelve `GET /me/recommendations` serves. `because` is the shows the model
+    attributed it to, each checked against the viewer's history, in the model's
+    order; empty when the show is not recommended, and possibly empty when it is,
+    which the show page renders as "Recommended for you".
+    """
+
+    recommended: bool
+    because: list[ShowRef] = []
 
 
 class RecommendationsRunRequest(ApiSchema):

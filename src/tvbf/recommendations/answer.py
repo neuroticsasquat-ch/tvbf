@@ -40,7 +40,7 @@ from tvbf.app.models import (
 from tvbf.app.repos import recommendation_repo
 from tvbf.db import SessionLocal
 from tvbf.llm.types import LLMResponse
-from tvbf.recommendations import resolution
+from tvbf.recommendations import anchors, resolution
 from tvbf.recommendations.payload import (
     GENERATION_FLOOR,
     LIKED_WEIGHT,
@@ -181,6 +181,10 @@ class Attempt:
     and then discard its result. `app.user_recommendation.recovered_from` is what
     restores the observability, by query rather than by tripwire.
     """
+    anchors_offered: int = 0
+    """`because` titles the model offered on the rows that were stored (NEU-3033)."""
+    anchors_kept: int = 0
+    """Of those, how many survived `anchors` and were stored. Never judged."""
 
     @property
     def resolved(self) -> int:
@@ -233,6 +237,8 @@ class Resolved:
     duplicates: int
     recovered: int
     """Titles that resolved only after the quoted segment was read out of them."""
+    anchors_offered: int = 0
+    anchors_kept: int = 0
 
 
 async def gate(db: AsyncSession, *, user_id: UUID, model: str) -> tuple[TastePayload, str | None]:
@@ -279,15 +285,27 @@ async def gate(db: AsyncSession, *, user_id: UUID, model: str) -> tuple[TastePay
 
 
 async def read_response(
-    db: AsyncSession, response: LLMResponse, *, excluded_show_ids: frozenset[int]
+    db: AsyncSession,
+    response: LLMResponse,
+    *,
+    excluded_show_ids: frozenset[int],
+    anchor_candidates: anchors.AnchorCandidates,
 ) -> Attempt:
     """One answer, read through §7's parser and then through resolution.
+
+    `anchor_candidates` is supplied the way `excluded_show_ids` is: the payload's
+    on the synchronous side, loaded afresh at collect (NEU-3033).
 
     Raises `LLMResponseInvalid` when the body is not the output contract, as
     `parse_suggestions` does: a caller with a retry spends it on that.
     """
     suggestions, dropped = parse_suggestions(response.parsed)
-    resolution_result = await resolve_all(db, suggestions, excluded_show_ids=excluded_show_ids)
+    resolution_result = await resolve_all(
+        db,
+        suggestions,
+        excluded_show_ids=excluded_show_ids,
+        anchor_candidates=anchor_candidates,
+    )
     return Attempt(
         response=response,
         rows=resolution_result.rows,
@@ -297,11 +315,17 @@ async def read_response(
         excluded=resolution_result.excluded,
         duplicates=resolution_result.duplicates,
         recovered=resolution_result.recovered,
+        anchors_offered=resolution_result.anchors_offered,
+        anchors_kept=resolution_result.anchors_kept,
     )
 
 
 async def resolve_all(
-    db: AsyncSession, suggestions: Sequence[Suggestion], *, excluded_show_ids: frozenset[int]
+    db: AsyncSession,
+    suggestions: Sequence[Suggestion],
+    *,
+    excluded_show_ids: frozenset[int],
+    anchor_candidates: anchors.AnchorCandidates,
 ) -> Resolved:
     """Resolved rows in the model's own order, and what each lost title cost.
 
@@ -325,14 +349,23 @@ async def resolve_all(
     year. **Only after the title as written has failed** — a show whose real name
     carries quotes matches itself above and never reaches it — and a recovered
     row then passes both filters above exactly as any other row does.
+
+    Each row carries its anchors (NEU-3033): the suggestion's `because` titles
+    matched against `anchor_candidates`, folded in one query for the whole
+    answer. Anchors never decide whether a row is kept.
     """
+    matched_anchors = await anchors.match_each(
+        db, [suggestion.because for suggestion in suggestions], anchor_candidates
+    )
+    anchors_offered = 0
+    anchors_kept = 0
     rows: list[recommendation_repo.NewRecommendation] = []
     unresolved: list[str] = []
     excluded = 0
     duplicates = 0
     recovered = 0
     seen: set[int] = set()
-    for suggestion in suggestions:
+    for suggestion, offered_anchors in zip(suggestions, matched_anchors, strict=True):
         resolved = await resolution.resolve(
             db, title=suggestion.title, year=suggestion.release_year
         )
@@ -372,12 +405,16 @@ async def resolve_all(
             duplicates += 1
             continue
         seen.add(resolved.show_id)
+        kept = anchors.keep(offered_anchors, recommended_show_id=resolved.show_id)
+        anchors_offered += len(suggestion.because)
+        anchors_kept += len(kept)
         rows.append(
             recommendation_repo.NewRecommendation(
                 show_id=resolved.show_id,
                 reason=suggestion.reason,
                 matched_via=resolved.matched_via,
                 recovered_from=recovered_from,
+                anchors=kept,
             )
         )
     return Resolved(
@@ -386,6 +423,8 @@ async def resolve_all(
         excluded=excluded,
         duplicates=duplicates,
         recovered=recovered,
+        anchors_offered=anchors_offered,
+        anchors_kept=anchors_kept,
     )
 
 
@@ -466,11 +505,14 @@ async def write_answer(
         # as though a stored row carried a `recovered_from` it does not.
         log.info(
             "user %s: %d of %d recommendations stored, %d of the named titles "
-            "recovered from a dressed one (%d input / %d output tokens)",
+            "recovered from a dressed one, %d of %d offered anchors kept "
+            "(%d input / %d output tokens)",
             user_id,
             len(rows),
             attempt.named,
             attempt.recovered,
+            attempt.anchors_kept,
+            attempt.anchors_offered,
             response.input_tokens,
             response.output_tokens,
         )
