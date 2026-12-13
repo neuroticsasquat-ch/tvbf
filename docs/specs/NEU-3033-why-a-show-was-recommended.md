@@ -11,7 +11,7 @@ there. Open one of those shows and its page doesn't say it was recommended at
 all. This spec adds one line to the show page of a show in the viewer's current
 twelve:
 
-> Based on *Line of Duty*, *Happy Valley* and *Broadchurch*
+> Because you liked *Line of Duty*, *Happy Valley* and *Broadchurch*
 
 Each title links to its own show page. The shows named come from the viewer's
 own history. They are checked against it before they are stored, so the line
@@ -46,7 +46,7 @@ zero to three anchors.
   or more, when half or more of it has been watched, *or* when it is in My
   Shows with at least one episode watched and wasn't abandoned
   (`taste.classify`). The third clause covers someone one episode into a show
-  they haven't judged yet. Such a show explains a pick poorly (§3).
+  they haven't judged yet. "Because you liked" would overclaim there (§3).
 - **Production calls Claude Opus 5.5 through Message Batches**, Mondays at
   12:15 UTC, collected by the batch wait (NEU-3018, NEU-2564). NEU-3016
   measured a mean of 5,457 input and 3,101 output tokens a call, and $2.18 per
@@ -71,7 +71,7 @@ zero to three anchors.
 | D1 | Anchors are **structured**: the model returns a `because` list of liked-row titles, and each is checked against the user's own history before it's stored. | Serving `reason` (§2.1). Deriving anchors without the model (§2.2). |
 | D2 | Stored in a **new table**, `app.user_recommendation_anchor`, one row per anchor. | An `int[]` column on `app.user_recommendation` (§5.1). |
 | D3 | Only a **strong** LIKED row can be an anchor: rated 3.5 stars or more, or at least half watched. A row that is LIKED only because it is in My Shows with an episode watched can't be one. | Any LIKED row (§3). |
-| D4 | Copy: **"Based on X, Y and Z"**. Decided by the user on 2026-12-13. It makes no claim about what the viewer thought of X. | "Because you liked X" (a claim about the viewer's opinion, which a LIKED row doesn't always support). "Because you watched" (wrong for a rating-only anchor). "Fans of X also like…" (claims a crowd we don't have). |
+| D4 | Copy: **"Because you liked X, Y and Z"**. Decided by the user on 2026-12-13. It is true because of D3: every anchor is a show the viewer rated 3.5 or more, or watched at least half of. **D3 and D4 stand or fall together.** | "Based on X, Y and Z" (makes no claim, but D3 already makes the claim true, so the vaguer wording buys nothing). "Because you watched" (wrong for a rating-only anchor). "Fans of X also like…" (claims a crowd we don't have). |
 | D5 | A **separate per-user read**, `GET /me/recommendations/{show_id}`, `private, no-store`. | A field on `GET /shows/{id}` (§6.1). |
 | D6 | Only **the twelve on the grid** count. Ranks 13–25, and any show the read-time filters remove, get no line. | Any row of the current set (§6.2). |
 | D7 | `200` in both cases (`recommended: true/false`). `404` only for an unknown show id. | `404` for "not recommended" (§6.3). |
@@ -105,14 +105,16 @@ An anchor must satisfy two conditions, both at the time the answer is read:
 2. it is **strong**: its effective stars are at least `taste.LIKED_STARS`
    (3.5), or its completion `pct` is at least `taste.LIKED_PCT` (50).
 
-Condition 2 removes the weakest LIKED case: a show in My Shows, one episode
-in, not rated. It was first written to stop "Because you liked" overclaiming.
-With the "Based on" wording (D4) the line no longer claims an opinion, so
-condition 2 now rests on a weaker reason: a show the viewer is one episode into
-explains a pick less well than one they rated or mostly watched. Whether to keep
-it is Q2. The LIKED rule stays as it is; this is a narrower filter on top of
-it, used only for anchors. The instruction tells the model the same rule (§4),
-so few anchors should be dropped by it. Nothing else depends on it.
+Condition 2 removes the case where "liked" would overclaim: a show in My
+Shows, one episode in, not rated. With it, every anchor is a show the viewer
+rated 3.5 or more, or watched at least half of. A half-watched, unrated show is
+an inference, but it is the same inference the LIKED tier itself makes, and a
+show rated 2.0 or lower is never LIKED (the rating override in
+`taste.classify`). That is what makes D4's wording true, so **condition 2 must
+not be relaxed without changing D4 to wording that claims less**. The LIKED
+rule stays as it is; this is a narrower filter on top of it, used only for
+anchors. The instruction tells the model the same rule (§4), so few anchors
+should be dropped by it.
 
 The anchor rule lives in one function, `anchors.is_strong(signal)`, next to the
 tier rules it reads.
@@ -321,9 +323,9 @@ section chrome:
 |---|---|
 | pending, error, or `recommended: false` | nothing |
 | `recommended: true`, `because: []` | Recommended for you |
-| `recommended: true`, 1 anchor | Based on **X** |
-| 2 anchors | Based on **X** and **Y** |
-| 3 anchors | Based on **X**, **Y** and **Z** |
+| `recommended: true`, 1 anchor | Because you liked **X** |
+| 2 anchors | Because you liked **X** and **Y** |
+| 3 anchors | Because you liked **X**, **Y** and **Z** |
 
 Each name is a `Link` to `/shows/{id}`. The list has no Oxford comma, to match
 the wording the user asked for. The join is a small pure helper
@@ -379,14 +381,12 @@ disappearing.
 
 ## 10. Open questions
 
-- **Q1 — the wording. Resolved 2026-12-13: "Based on X, Y and Z"** (D4).
-  Changing it later is one string in `RecommendationReason`.
-- **Q2 — D3's strictness. Still open.** "Based on" removed the overclaim that
-  D3 was written for, so the remaining argument is quality of explanation. If
-  the user prefers more anchors, drop condition 2 in `anchors.is_strong` and the
-  matching clause in `INSTRUCTION`. Deciding before implementation costs
-  nothing. Deciding after it ships needs another `PROMPT_VERSION` bump and
-  another full regeneration.
+- **Q1 — the wording. Resolved 2026-12-13: "Because you liked X, Y and Z"**
+  (D4). The user briefly chose "Based on", then returned to "Because you liked"
+  on the grounds that D3 already makes it true.
+- **Q2 — D3's strictness. Resolved 2026-12-13: strict.** It is what makes D4's
+  wording true. Relaxing it later means changing both D3 and D4, plus a
+  `PROMPT_VERSION` bump and another full regeneration.
 
 ## 11. Acceptance criteria
 
@@ -433,7 +433,7 @@ that need the next weekly batch are NEU-3034's.
       writes a succeeded set at `prompt_version = '6'`, and
       `SELECT count(*) FROM app.user_recommendation_anchor a JOIN app.user_recommendation r ON r.id = a.recommendation_id WHERE r.set_id = '<that set>'`
       is non-zero.
-- [ ] After that run, a show on the owner's grid reads "Based on …",
+- [ ] After that run, a show on the owner's grid reads "Because you liked …",
       and each name opens that show's page. Adding the show to My Shows from
       its page removes the line without a reload.
 - [ ] `.claude/docs/patterns-recommendations.md` gains a paragraph on anchors
