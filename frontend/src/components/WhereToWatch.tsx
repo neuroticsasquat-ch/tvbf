@@ -4,8 +4,9 @@ import { useShowWatchProviders } from "@/api/shows";
  *
  * Three states, decided by the API's answer and nothing else:
  *
- * - **Streaming providers:** the heading, a logo and name per provider, the
- *   TMDB link, the credit.
+ * - **Streaming providers:** the heading, one logo per provider (its name is
+ *   the image's alt text and tooltip, and is shown as text only when the
+ *   provider has no logo), the TMDB link, the credit.
  * - **Purchasable only:** the heading, "Available to buy or rent." with the
  *   TMDB link, the credit. Buy and rent stores are never listed — the same
  *   four would sit on nearly every show.
@@ -35,20 +36,22 @@ export function WhereToWatch({ showId }: { showId: number }) {
       </h2>
 
       {providers.length > 0 ? (
-        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+        <ul className="flex flex-wrap items-center gap-2">
           {providers.map((provider) => (
-            <li key={provider.id} className="flex items-center gap-2 text-sm">
+            <li key={provider.id} className="flex items-center text-sm">
               {provider.image_medium ? (
                 <img
                   src={provider.image_medium}
-                  alt=""
+                  alt={provider.name}
+                  title={provider.name}
                   width={40}
                   height={40}
                   loading="lazy"
                   className="size-10 rounded-md"
                 />
-              ) : null}
-              <span>{provider.name}</span>
+              ) : (
+                <span>{provider.name}</span>
+              )}
             </li>
           ))}
         </ul>

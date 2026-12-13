@@ -76,6 +76,14 @@ it is the part nobody can reconstruct later.
    shows its first *listed* member, so a show found only on "Discovery+ Amazon
    Channel" says exactly that. About 120 shows are in that position.
    *Rejected:* always showing the family's lead member.
+   **Reversed 2026-12-13:** the page names the *service*, whichever member
+   of its family, or store copy of it, the show is listed on, so a show found
+   only on "Discovery+ Amazon Channel" reads "Discovery+". A viewer needs to
+   know which service carries the show, not which stores resell it as an
+   add-on. The entry keeps the listed member's id and logo. A provider in no
+   family loses a trailing store suffix (" Amazon Channel", " Apple TV
+   channel", " Roku Premium Channel"), and two entries that end up with one
+   name are one entry. See `catalog/watch_providers.py`.
 8. **The family list covers every US streaming provider**, not only those on
    tracked shows.
 9. **Attribution is a sentence plus the JustWatch logo**, bundled in the app,
@@ -152,8 +160,9 @@ A new module, `src/tvbf/catalog/watch_providers.py`, owns three things.
   returns the ones to display: every id that is in no family, plus, for each
   family with at least one member present, its **first present** member.
 
-The rule is deliberately not "replace a variant with its parent". A family's
-lead member is displayed only when the show is listed on it (decision 7).
+The rule was first "never replace a variant with its parent" (decision 7). Since
+2026-12-13 each family carries the service's name, and every member displays
+under it; the first present member still supplies the entry's id and logo.
 
 **Preference order inside a family**
 

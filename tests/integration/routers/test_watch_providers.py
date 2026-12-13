@@ -1,9 +1,9 @@
 """Integration tests for `GET /shows/{id}/watch-providers` (NEU-1061).
 
 The read half of `catalog.show_watch_provider`: streaming offers only, each
-provider once, families collapsed by `catalog/watch_providers.py`, in
-upstream's display order — and `purchasable` for the buy and rent offers the
-list leaves out. Spec: `docs/specs/NEU-1061-where-to-watch-on-the-show-page.md`.
+service once under its own name (`catalog/watch_providers.py`), in upstream's
+display order — and `purchasable` for the buy and rent offers the list leaves
+out. Spec: `docs/specs/NEU-1061-where-to-watch-on-the-show-page.md`.
 """
 
 import pytest
@@ -28,6 +28,11 @@ _PROVIDERS = {
     39: "Now TV",
     90001: "Zed Streaming",
     90002: "alpha stream",
+    25: "Fandor",
+    199: "Fandor Amazon Channel",
+    90003: "Gaia Amazon Channel",
+    90004: "PBS Kids",
+    90005: "PBS Kids Amazon Channel",
 }
 
 _US_LINK = "https://www.themoviedb.org/tv/1/watch?locale=US"
@@ -53,6 +58,9 @@ async def client(authed_client, session):
     * Show 3, US: buy and rent only.
     * Show 4: no offers at all.
     * Show 5, US: Netflix's ads tier alone.
+    * Show 6, US: Fandor and its Amazon channel, a channel-only service with
+      no family, and a service beside an unlisted copy of itself.
+    * Show 7, US: Fandor's Amazon channel alone.
     """
     await seed(session)
     session.add_all([m.Country(iso_3166_1="US"), m.Country(iso_3166_1="GB")])
@@ -95,6 +103,12 @@ async def client(authed_client, session):
             offer(3, 10, "buy", 1),
             offer(3, 2, "rent", 2),
             offer(5, 1796, "ads", 1),
+            offer(6, 199, "flatrate", 1),
+            offer(6, 25, "flatrate", 5),
+            offer(6, 90003, "flatrate", 2),
+            offer(6, 90005, "flatrate", 3),
+            offer(6, 90004, "free", 4),
+            offer(7, 199, "flatrate", 1),
         ]
     )
     await session.commit()
@@ -108,19 +122,20 @@ async def test_lists_streaming_providers_once_each_in_display_order(client):
     assert body["country"] == "US"
     assert body["link"] == _US_LINK
     assert body["purchasable"] is True
-    # Hulu holds two streaming kinds and appears once, at its lower priority;
-    # Netflix's ads tier collapses into Netflix; the two unprioritised
-    # providers come last, by case-folded name; the purchase store is absent.
+    # Netflix's ads tier collapses into Netflix, which takes the tier's lower
+    # priority; Hulu holds two streaming kinds and appears once, at its lower
+    # priority; the two unprioritised providers come last, by case-folded
+    # name; the purchase store is absent.
     assert [p["name"] for p in body["providers"]] == [
-        "Hulu",
         "Netflix",
+        "Hulu",
         "Tubi TV",
         "alpha stream",
         "Zed Streaming",
     ]
     assert [p["id"] for p in body["providers"]] == [
-        _pid(15),
         _pid(8),
+        _pid(15),
         _pid(73),
         _pid(90002),
         _pid(90001),
@@ -134,17 +149,36 @@ async def test_each_provider_carries_a_full_logo_url(client):
     assert netflix["image_medium"].endswith(f"/w92{_logo(8)}")
 
 
-async def test_a_family_variant_alone_is_listed_under_its_own_name(client):
+async def test_a_family_variant_alone_is_listed_under_the_services_name(client):
     r = await client.get("/shows/5/watch-providers")
-    assert [p["name"] for p in r.json()["providers"]] == ["Netflix Standard with Ads"]
+    providers = r.json()["providers"]
+    assert [p["name"] for p in providers] == ["Netflix"]
+    assert [p["id"] for p in providers] == [_pid(1796)]
 
 
-async def test_a_family_shows_its_first_present_member_not_its_lead(client):
+async def test_a_family_entry_is_its_first_present_members_under_the_services_name(client):
     """Paramount+: the bare 531 is absent; the Essential tier outranks the
-    Amazon channel in the family even though the channel has the lower
-    display priority."""
+    Amazon channel in the family, so its id and logo are used, under the name
+    "Paramount+"."""
     r = await client.get("/shows/2/watch-providers")
-    assert [p["name"] for p in r.json()["providers"]] == ["Paramount Plus Essential"]
+    providers = r.json()["providers"]
+    assert [p["name"] for p in providers] == ["Paramount+"]
+    assert [p["id"] for p in providers] == [_pid(2616)]
+    assert providers[0]["image_medium"].endswith(f"/w92{_logo(2616)}")
+
+
+async def test_a_store_copy_is_named_by_its_service_and_never_listed_beside_it(client):
+    """Fandor takes its channel's lower priority; Gaia loses its store suffix;
+    PBS Kids and its unlisted Amazon channel are one entry, the bare one's."""
+    r = await client.get("/shows/6/watch-providers")
+    providers = r.json()["providers"]
+    assert [p["name"] for p in providers] == ["Fandor", "Gaia", "PBS Kids"]
+    assert [p["id"] for p in providers] == [_pid(25), _pid(90003), _pid(90004)]
+
+
+async def test_a_store_copy_alone_is_named_by_its_service(client):
+    r = await client.get("/shows/7/watch-providers")
+    assert [(p["name"], p["id"]) for p in r.json()["providers"]] == [("Fandor", _pid(199))]
 
 
 async def test_a_purchasable_only_show_lists_no_providers(client):

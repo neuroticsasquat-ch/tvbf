@@ -52,7 +52,7 @@ function expectNothingRendered() {
 }
 
 describe("WhereToWatch", () => {
-  it("lists each streaming provider with its logo and name, the TMDB link and the credit", async () => {
+  it("lists each streaming provider as its logo, named by alt text, with the TMDB link and the credit", async () => {
     serve(() =>
       HttpResponse.json(
         answer({
@@ -69,14 +69,17 @@ describe("WhereToWatch", () => {
 
     const section = await findSection();
     const items = within(section).getAllByRole("listitem");
-    // The API's order, untouched.
-    expect(items.map((item) => item.textContent)).toEqual(["Hulu", "Netflix", "No Logo TV"]);
-    expect(items[0].querySelector("img")).toHaveAttribute(
-      "src",
-      "https://img.example/w92/hulu.png",
-    );
+    expect(items).toHaveLength(3);
+    // The API's order, untouched. A logo carries its provider's name as its
+    // accessible name and tooltip, and no visible text beside it.
+    const hulu = within(items[0]).getByRole("img", { name: "Hulu" });
+    expect(hulu).toHaveAttribute("src", "https://img.example/w92/hulu.png");
+    expect(hulu).toHaveAttribute("title", "Hulu");
+    expect(items[0]).toHaveTextContent(/^$/);
+    expect(within(items[1]).getByRole("img", { name: "Netflix" })).toBeInTheDocument();
     // A provider with no logo shows its name alone.
     expect(items[2].querySelector("img")).toBeNull();
+    expect(items[2]).toHaveTextContent("No Logo TV");
     // Providers are not links; TMDB's watch page is the one link.
     expect(within(items[0]).queryByRole("link")).not.toBeInTheDocument();
     // Purchasable rides along silently when there is something to stream.
