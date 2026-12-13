@@ -78,7 +78,7 @@ frontend/src/
     ShowCard.tsx, ShowList.tsx, ShowGrid.tsx, MyShowCard.tsx, NextEpisodeCard.tsx
     BrandLockup.tsx    # the mark + wordmark, header and hero sizes; the only place either is drawn (NEU-1509)
     WhereToWatch.tsx   # the show page's "Where to watch" section (NEU-1061), between "Your rating" and the friend strip; carries the per-item JustWatch credit TMDB's terms require, so it cannot render without it; logo bundled at public/justwatch-logo.svg
-    RecommendationReason.tsx # the show page's "Because you liked X, Y and Z" line above Where to watch, signed-in only; "Recommended for you" with no anchors, nothing when not on the grid (NEU-3033); its query key starts with "me-recommendations" so the grid's invalidations refresh it
+    RecommendationReason.tsx # the show page's bold, thumbs-up "Recommended for you" header above Where to watch, with a "Because you liked X, Y and Z" line under it when there are anchors; signed-in only, nothing when not on the grid (NEU-3033); its query key starts with "me-recommendations" so the grid's invalidations refresh it
     UserIdentity.tsx   # the display-name-over-handle pairing, for every surface drawing a person as an entity (NEU-1169)
     push/              # Turn on / Install app / Add to Home Screen controls shared by Settings and PushNudgeCard, the one-time post-add nudge AppShell draws (NEU-1492)
     home/              # tab list components + filter pickers + sort modules (myShowsSort.ts, watchNextSort.ts)
