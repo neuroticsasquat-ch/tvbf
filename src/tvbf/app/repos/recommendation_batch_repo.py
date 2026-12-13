@@ -2,16 +2,19 @@
 Repo: pure DB I/O, no business logic, no commits.
 
 `app.recommendation_batch` is one submitted cohort; `app.recommendation_batch_request`
-is one user's request inside it. This module owns both checked vocabularies:
-`ck_recommendation_batch_status` and `ck_recommendation_batch_request_state`
-mirror the tuples below, and a value added here widens the constraint in the
-model and in a migration too, deliberately loud, following
-`connection_request_log_repo`.
+is one user's request inside it. This module owns the three checked
+vocabularies: `ck_recommendation_batch_status`,
+`ck_recommendation_batch_request_state` and (NEU-3017)
+`ck_recommendation_batch_provider` mirror the tuples below, and a value added
+here widens the constraint in the model and in a migration too, deliberately
+loud, following `connection_request_log_repo`.
 
 "Has files to delete" is defined once, in `_HAS_FILES_TO_DELETE`, because
 collect's delete step and `outstanding`'s count have to agree on it exactly:
 `outstanding` is true precisely when a collect run has work **on a batch**: one
-to read, or files to delete.
+to read, or files to delete. Since NEU-3017 "files" includes an Anthropic batch,
+which has none: what is deleted there is the batch itself, named by
+`provider_batch_id`, and `files_deleted_at` is when it went.
 
 "Rescuable" is defined once too, in `_IS_RESCUABLE` (NEU-2563 §3): a request
 collect's rescue still owes one real-time call. Rescuable requests are work
@@ -23,7 +26,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.models import (
@@ -34,6 +37,12 @@ from tvbf.app.models import (
     UserRecommendation,
     UserRecommendationSet,
 )
+from tvbf.llm import registry
+
+PROVIDERS: tuple[str, ...] = registry.PROVIDERS
+"""`app.recommendation_batch.provider`'s vocabulary (NEU-3017 N1): the providers
+`RECOMMENDATION_PROVIDER` may name, taken from `llm.registry` so the two cannot
+drift. `ck_recommendation_batch_provider` mirrors it."""
 
 SUBMITTING = "submitting"
 OPEN = "open"
@@ -79,9 +88,19 @@ clears it, which is exactly when the request stops being rescuable.
 
 _HAS_FILES_TO_DELETE: ColumnElement[bool] = and_(
     RecommendationBatch.status.in_((COLLECTED, FAILED)),
-    RecommendationBatch.input_file_id.is_not(None),
+    or_(
+        RecommendationBatch.input_file_id.is_not(None),
+        # NEU-3017: an Anthropic batch has no files; the batch is what is deleted.
+        # Every DeepInfra row with a batch id has an input file too, so none of
+        # them changes sides.
+        RecommendationBatch.provider_batch_id.is_not(None),
+    ),
     RecommendationBatch.files_deleted_at.is_(None),
 )
+
+ADOPTED = "unknown"
+"""`model` and `prompt_version` of a row the sweep adopts (NEU-3017 §7): nobody
+knows what an unrecorded batch was built with."""
 
 
 async def find_with_status(db: AsyncSession, status: str) -> RecommendationBatch | None:
@@ -94,6 +113,7 @@ async def find_with_status(db: AsyncSession, status: str) -> RecommendationBatch
 async def record_batch(
     db: AsyncSession,
     *,
+    provider: str,
     model: str,
     prompt_version: str,
     requests: Sequence[RecommendationBatchRequest],
@@ -101,10 +121,12 @@ async def record_batch(
     """Insert a `submitting` batch and its `pending` requests. Flushed; caller commits.
 
     The request rows come in built, with their ids set, because each id is the
-    `custom_id` the caller is about to write into the file.
+    `custom_id` the caller is about to write into the file. `provider` is
+    required (NEU-3017 N1): collect builds the batch's client from it.
     """
     batch = RecommendationBatch(
         status=SUBMITTING,
+        provider=provider,
         model=model,
         prompt_version=prompt_version,
         request_count=len(requests),
@@ -278,3 +300,44 @@ async def outstanding(db: AsyncSession) -> tuple[int, datetime | None, int]:
         )
     ).scalar_one()
     return open_count, open_created_at, undeleted
+
+
+async def recorded_provider_batch_ids(db: AsyncSession) -> set[str]:
+    """Every provider batch id some row records, whatever its status (NEU-3017 §7)."""
+    rows = await db.execute(
+        select(RecommendationBatch.provider_batch_id).where(
+            RecommendationBatch.provider_batch_id.is_not(None)
+        )
+    )
+    return {batch_id for batch_id in rows.scalars() if batch_id is not None}
+
+
+async def adopt_unrecorded(
+    db: AsyncSession,
+    *,
+    provider: str,
+    provider_batch_id: str,
+    provider_status: str,
+    request_count: int,
+    deleted_at: datetime | None,
+) -> RecommendationBatch:
+    """Record a batch the sweep found and no row named, as `failed` (NEU-3017 §7).
+
+    Closed at once, with no requests. `files_deleted_at` is set only when the
+    sweep's delete succeeded; otherwise the row has something to delete, so
+    `outstanding` turns true and collect's delete retry finishes it.
+    """
+    batch = RecommendationBatch(
+        status=FAILED,
+        provider=provider,
+        model=ADOPTED,
+        prompt_version=ADOPTED,
+        request_count=request_count,
+        provider_batch_id=provider_batch_id,
+        provider_status=provider_status,
+        closed_at=func.now(),
+        files_deleted_at=deleted_at,
+    )
+    db.add(batch)
+    await db.flush()
+    return batch

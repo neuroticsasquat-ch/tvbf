@@ -78,6 +78,7 @@ def _check_text(model, name: str) -> str:
     ("model", "name", "vocabulary"),
     [
         (RecommendationBatch, "ck_recommendation_batch_status", batches.BATCH_STATUSES),
+        (RecommendationBatch, "ck_recommendation_batch_provider", batches.PROVIDERS),
         (
             RecommendationBatchRequest,
             "ck_recommendation_batch_request_state",

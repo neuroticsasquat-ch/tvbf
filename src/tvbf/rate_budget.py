@@ -131,10 +131,15 @@ TVMAZE_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="tv
 # change, NEU-2546's `RECOMMENDATION_CONCURRENCY`, a number rather than a
 # rewrite.
 DEEPINFRA_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="deepinfra")
+# Anthropic, the second recommendations provider (NEU-3017). Registered for
+# DeepInfra's reasons, and shared by the synchronous and the batch client the way
+# DeepInfra's row is. No migration seeds its row: the limiter does, on first use.
+ANTHROPIC_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="anthropic")
 
 BUCKETS: dict[str, Bucket] = {
     "tvmaze": TVMAZE_BUCKET,
     "deepinfra": DEEPINFRA_BUCKET,
+    "anthropic": ANTHROPIC_BUCKET,
 }
 
 

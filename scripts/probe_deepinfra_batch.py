@@ -116,7 +116,7 @@ from pydantic import ValidationError
 
 from tvbf.config import get_settings
 from tvbf.llm.api_payloads import ChatCompletion, ErrorEnvelope
-from tvbf.llm.client import _message_content, _parse_object, _to_wire
+from tvbf.llm.client import _message_content, parse_object, _to_wire
 from tvbf.llm.registry import DEEPINFRA, base_url_for
 from tvbf.llm.retry import DEFAULT_RETRY_POLICY
 from tvbf.llm.types import LLMResponseInvalid
@@ -205,7 +205,7 @@ def score(answer: Answer, body: Any, banned: set[str]) -> None:
         answer.tokens_in = completion.usage.prompt_tokens
         answer.tokens_out = completion.usage.completion_tokens
     try:
-        suggestions, dropped = parse_suggestions(_parse_object(_message_content(completion)))
+        suggestions, dropped = parse_suggestions(parse_object(_message_content(completion)))
     except LLMResponseInvalid as exc:
         # The messages name a key list, a type or a decoder position — never content.
         answer.error = str(exc)

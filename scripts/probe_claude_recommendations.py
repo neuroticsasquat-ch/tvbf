@@ -33,7 +33,7 @@ pass rule below.
 
 ## How it scores
 
-Every answer goes through the pass's own read-back: `client._parse_object`,
+Every answer goes through the pass's own read-back: `client.parse_object`,
 then `answer.read_response` against the local catalog with that account's
 never-recommend set. Per answer it records:
 
@@ -145,7 +145,7 @@ from tvbf.catalog.models import Show
 from tvbf.config import get_settings
 from tvbf.db import SessionLocal
 from tvbf.llm.api_payloads import ChatCompletion
-from tvbf.llm.client import _message_content, _parse_object, _to_wire
+from tvbf.llm.client import _message_content, parse_object, _to_wire
 from tvbf.llm.registry import DEEPINFRA, base_url_for
 from tvbf.llm.retry import DEFAULT_RETRY_POLICY
 from tvbf.llm.types import LLMResponse, LLMResponseInvalid, Prompt
@@ -328,7 +328,7 @@ async def ask_production(
     try:
         text = _message_content(completion)
         answer.response = LLMResponse(
-            parsed=_parse_object(text),
+            parsed=parse_object(text),
             text=text,
             input_tokens=answer.tokens_in,
             output_tokens=answer.tokens_out,
@@ -378,7 +378,7 @@ async def ask_claude(
         return
     try:
         answer.response = LLMResponse(
-            parsed=_parse_object(text),
+            parsed=parse_object(text),
             text=text,
             input_tokens=answer.tokens_in,
             output_tokens=answer.tokens_out,

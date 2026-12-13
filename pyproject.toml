@@ -24,6 +24,8 @@ dependencies = [
     "opentelemetry-instrumentation-asyncpg",
     "opentelemetry-instrumentation-httpx",
     "opentelemetry-instrumentation-logging",
+    "anthropic>=2.20.0",
+    "httpx2>=2.18.1",
 ]
 
 # A dependency group, not an extra: uv installs it by default (`uv sync`, CI's shared
@@ -38,7 +40,6 @@ dev = [
     "ruff>=0.16.2",
     "pyright>=1.1.411",
     "httpx>=0.28",
-    "anthropic>=2.20.0",
 ]
 
 [build-system]

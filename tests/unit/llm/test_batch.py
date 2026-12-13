@@ -37,6 +37,7 @@ from tvbf.llm.types import (
     LLMResponse,
     LLMResponseInvalid,
     Prompt,
+    StagedBatch,
     UnsupportedPromptError,
 )
 from tvbf.rate_budget import Budget, RateLimiter, get_rate_limiter
@@ -157,7 +158,9 @@ class TestUpload:
         other = Prompt(system="json please", user="ünïcode payload", max_tokens=99)
 
         async with _client() as client:
-            file_id = await client.upload([BatchRequest("a", PROMPT), BatchRequest("b", other)])
+            file_id = (
+                await client.stage([BatchRequest("a", PROMPT), BatchRequest("b", other)])
+            ).input_file_id
 
         assert file_id == "file-in"
         parts = _multipart(route.calls.last.request)
@@ -188,7 +191,7 @@ class TestUpload:
         )
 
         async with _client() as client:
-            await client.upload([BatchRequest("a", PROMPT)])
+            await client.stage([BatchRequest("a", PROMPT)])
 
         parts = _multipart(route.calls.last.request)
         assert _part_bytes(parts["expires_after[anchor]"]) == b"created_at"
@@ -208,7 +211,7 @@ class TestUpload:
 
         async with _client() as client:
             with pytest.raises(ValueError, match=match):
-                await client.upload(requests)
+                await client.stage(requests)
 
         assert not route.called
 
@@ -220,7 +223,7 @@ class TestUpload:
 
         async with _client() as client:
             with pytest.raises(ValueError, match="more than the 2"):
-                await client.upload(too_many)
+                await client.stage(too_many)
 
         assert not route.called
         assert MAX_BATCH_REQUESTS == 50_000
@@ -232,7 +235,7 @@ class TestUpload:
 
         async with _client() as client:
             with pytest.raises(ValueError, match="bytes, more than the 100"):
-                await client.upload([BatchRequest("a", PROMPT)])
+                await client.stage([BatchRequest("a", PROMPT)])
 
         assert not route.called
         assert MAX_BATCH_FILE_BYTES == 200 * 1024 * 1024
@@ -243,7 +246,7 @@ class TestUpload:
 
         async with _client() as client:
             with pytest.raises(UnsupportedPromptError):
-                await client.upload([BatchRequest("a", Prompt(system="no", user="x"))])
+                await client.stage([BatchRequest("a", Prompt(system="no", user="x"))])
 
         assert not route.called
 
@@ -258,7 +261,7 @@ class TestUpload:
         with caplog.at_level(logging.INFO, logger="tvbf.llm"):
             async with _client() as client:
                 with pytest.raises(LLMRequestFailed, match=r"400 .*\(invalid_file\)") as caught:
-                    await client.upload([BatchRequest("a", PROMPT)])
+                    await client.stage([BatchRequest("a", PROMPT)])
 
         assert SECRET not in str(caught.value)
         assert SECRET not in caplog.text
@@ -269,7 +272,7 @@ class TestUpload:
 
         async with _client() as client:
             with pytest.raises(LLMRequestFailed, match="was not readable"):
-                await client.upload([BatchRequest("a", PROMPT)])
+                await client.stage([BatchRequest("a", PROMPT)])
 
 
 class TestCreate:
@@ -280,7 +283,7 @@ class TestCreate:
         )
 
         async with _client() as client:
-            state = await client.create("file-in")
+            state = await client.create(StagedBatch("file-in"))
 
         assert json.loads(route.calls.last.request.content) == {
             "input_file_id": "file-in",
@@ -302,7 +305,7 @@ class TestCreate:
 
         async with _client() as client:
             with pytest.raises(LLMRequestFailed, match="the create was not readable"):
-                await client.create("file-in")
+                await client.create(StagedBatch("file-in"))
 
     @respx.mock
     async def test_a_model_the_provider_does_not_serve_is_its_own_failure(self):
@@ -314,7 +317,7 @@ class TestCreate:
 
         async with _client() as client:
             with pytest.raises(LLMModelNotFound) as caught:
-                await client.create("file-in")
+                await client.create(StagedBatch("file-in"))
 
         assert SECRET not in str(caught.value)
 
@@ -686,7 +689,7 @@ class TestDeleteFiles:
         }
 
         async with _client() as client:
-            await client.delete_files(_state().file_ids)
+            await client.delete(None, _state().file_ids)
 
         assert all(route.call_count == 1 for route in routes.values())
 
@@ -697,7 +700,7 @@ class TestDeleteFiles:
         )
 
         async with _client() as client:
-            await client.delete_files(["file-in"])
+            await client.delete(None, ["file-in"])
 
         assert route.called
 
@@ -721,7 +724,7 @@ class TestDeleteFiles:
 
         async with _client() as client:
             with pytest.raises(LLMRequestFailed, match="1 of 3") as caught:
-                await client.delete_files(_state().file_ids)
+                await client.delete(None, _state().file_ids)
 
         assert first.called and last.called
         assert "batch_1_output" in str(caught.value)
@@ -734,7 +737,7 @@ class TestDeleteFiles:
 
         async with _client() as client:
             with pytest.raises(LLMRequestFailed, match="still in place: file-in"):
-                await client.delete_files(["file-in"])
+                await client.delete(None, ["file-in"])
 
 
 class TestRetries:
@@ -745,7 +748,7 @@ class TestRetries:
 
         async with _client(policy=RetryPolicy(max_retries=3, initial_backoff=0.0)) as client:
             with pytest.raises(LLMRequestFailed):
-                await client.create("file-in")
+                await client.create(StagedBatch("file-in"))
 
         assert route.call_count == 1
 
@@ -755,7 +758,7 @@ class TestRetries:
 
         async with _client(policy=RetryPolicy(max_retries=3, initial_backoff=0.0)) as client:
             with pytest.raises(LLMRequestFailed, match="502"):
-                await client.upload([BatchRequest("a", PROMPT)])
+                await client.stage([BatchRequest("a", PROMPT)])
 
         assert route.call_count == 1
 
@@ -769,7 +772,7 @@ class TestRetries:
         route.side_effect = [refusal, httpx.Response(200, json=_batch())]
 
         async with _client(policy=RetryPolicy(max_retries=1, initial_backoff=0.0)) as client:
-            state = await client.create("file-in")
+            state = await client.create(StagedBatch("file-in"))
 
         assert state.id == "batch_1"
         assert route.call_count == 2
@@ -819,11 +822,11 @@ class TestTheSharedBudget:
         )
 
         async with _client(limiter=_CountingLimiter()) as client:
-            file_id = await client.upload([BatchRequest("a", PROMPT)])
-            await client.create(file_id)
+            file_id = (await client.stage([BatchRequest("a", PROMPT)])).input_file_id
+            await client.create(StagedBatch(file_id))
             state = await client.state("batch_1")
             await client.download(state)
-            await client.delete_files(["file-in"])
+            await client.delete(None, ["file-in"])
 
         # Five requests, each preceded by exactly one acquire.
         assert acquired == [0, 1, 2, 3, 4]

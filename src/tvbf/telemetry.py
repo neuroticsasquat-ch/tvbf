@@ -23,6 +23,7 @@ from urllib.parse import unquote, urlsplit
 import sentry_sdk
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
+from sentry_sdk.integrations.anthropic import AnthropicIntegration
 from sentry_sdk.integrations.argv import ArgvIntegration
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
@@ -90,7 +91,9 @@ _HTTP_BREADCRUMB = "httplib"
 # Loggers whose every line restates a request whole, query string included:
 # `httpx` an outbound one at INFO, uvicorn's access log the inbound one (and the
 # client's address) at INFO, before the SDK captures the request's error.
-_REQUEST_LOGGERS = frozenset({"httpx", "uvicorn.access"})
+# `httpx2` is the Anthropic SDK's HTTP client (NEU-3017), which logs as `httpx`
+# does; its URLs hold a batch id at most, and are dropped for the same reason.
+_REQUEST_LOGGERS = frozenset({"httpx", "httpx2", "uvicorn.access"})
 
 
 def _host_only(url: object) -> str | None:
@@ -262,7 +265,10 @@ def init_sentry(env: Mapping[str, str] = os.environ, *, job: str | None = None) 
             before_breadcrumb=_before_breadcrumb,
             before_send=_before_send,
             # A job's argv is at most `--user <uuid>`, and nothing an event needs.
-            disabled_integrations=[ArgvIntegration()],
+            # The Anthropic integration turns itself on once the SDK is installed
+            # and reports every exception a `messages.create` raises: a user's
+            # failed call is deliberately not an event (NEU-3017 §8).
+            disabled_integrations=[ArgvIntegration(), AnthropicIntegration()],
             environment=telemetry.environment,
             release=telemetry.release,
         )

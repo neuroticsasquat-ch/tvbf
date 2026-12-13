@@ -3,8 +3,10 @@
     python -m tvbf.jobs.recommendations_collect
 
 Reads a finished batch and writes each user's set through the path the weekly
-pass's synchronous call uses, then deletes the batch's input, output and error
-files at the provider and records when. A delete that fails is tried again on the
+pass's synchronous call uses, then deletes what the batch holds at the provider
+(DeepInfra's input, output and error files; at Anthropic, the batch itself,
+NEU-3017) and records when. Each batch is collected with the provider its row
+records, whatever `RECOMMENDATION_PROVIDER` says now. A delete that fails is tried again on the
 next run. `recommendations/cohort.py` is the logic; this is the process around it.
 
 Then it **rescues** (NEU-2563): one real-time call, through the pool the weekly
@@ -17,22 +19,24 @@ batch has work, which does not count rescuable requests: a rescue left unfinishe
 is picked up by a collect run by hand.
 
 With nothing open, nothing to delete and nothing rescuable it makes no provider
-call and writes nothing, so running it again on a collected batch is a no-op. A
-batch still running is left for the next run. At 48 hours after submit a batch
-is given up: its requests that were not answered are left `unanswered`, and
-rescued.
+call (one list call with `ANTHROPIC_BATCH_SWEEP` on) and writes nothing, so
+running it again on a collected batch is a no-op. A batch still running is left
+for the next run. At 48 hours after submit a batch is given up: its requests
+that were not answered are left `unanswered`, and rescued.
 
-Before the lock, each exiting 1: the revision check, then `RECOMMENDATION_MODEL`
-and `DEEPINFRA_API_KEY` both set, then `RECOMMENDATION_CONCURRENCY` within its
-cap. It holds the weekly pass's advisory lock for the run, rescue included; a
-lock already held logs and exits 0.
+Before the lock, each exiting 1: the revision check, then
+`synchronous.provider_refusal` (a known `RECOMMENDATION_PROVIDER`,
+`RECOMMENDATION_MODEL` and that provider's key set; NEU-3017), then
+`RECOMMENDATION_CONCURRENCY` within its cap. It holds the weekly pass's advisory
+lock for the run, rescue included; a lock already held logs and exits 0.
 
 **Exit codes** (NEU-2562 §6.6, NEU-2563 S8, NEU-2565): 1 when a failure left
 work undone (the batch's state or results could not be read before 48 hours, a
-delete failed, the provider answered that it no longer serves the model, a
-request's failure could not even be recorded so it stays `pending`, a request is
-still rescuable as the run ends, or the run crashed), and 1 when the run finished
-a cohort in which more than a fifth of its users failed
+delete failed, the sweep for unrecorded batches failed (NEU-3017 §7, only with
+`ANTHROPIC_BATCH_SWEEP` on), the provider answered that it no longer serves the
+model, a request's failure could not even be recorded so it stays `pending`, a
+request is still rescuable as the run ends, or the run crashed), and 1 when the
+run finished a cohort in which more than a fifth of its users failed
 (`TOLERATED_FAILURE_FRACTION`, the pass's rule); 0 otherwise.
 
 ## The deadman (NEU-2565)
@@ -83,8 +87,14 @@ from tvbf.telemetry import init_sentry, record_handled_exception
 log = logging.getLogger(__name__)
 
 
-async def run(settings: Settings, make_client: cohort.ClientFactory | None = None) -> int:
-    """The whole job. Returns the exit code. `make_client` is the tests' seam."""
+async def run(
+    settings: Settings,
+    make_client: cohort.ClientFactory | None = None,
+    make_sweeper: cohort.SweeperFactory | None = None,
+) -> int:
+    """The whole job. Returns the exit code. `make_client` and `make_sweeper` are the
+    tests' seams; without them, both are built from settings (the sweeper only when
+    `ANTHROPIC_BATCH_SWEEP` is on)."""
     healthcheck = settings.healthcheck_recommendations_url
     started = time.monotonic()
     try:
@@ -96,9 +106,11 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
         await report_down(healthcheck, failure_message(exc), exc=exc)
         return 1
     model = settings.recommendation_model
-    if not model or not settings.deepinfra_api_key:
-        log.error("RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
-        await ping_down(healthcheck, "RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
+    refusal = synchronous.provider_refusal(settings)
+    if refusal is not None or not model:
+        message = refusal or "RECOMMENDATION_MODEL is not set"
+        log.error(message)
+        await ping_down(healthcheck, message)
         return 1
     refusal = synchronous.concurrency_refusal(settings)
     if refusal is not None:
@@ -113,7 +125,9 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
                 log.info("another recommendations job holds the lock; nothing to do")
                 return 0
             result = await cohort.collect(
-                make_client=make_client or cohort.client_factory(settings), settings=settings
+                make_client=make_client or cohort.client_factory(settings),
+                settings=settings,
+                make_sweeper=make_sweeper or cohort.sweeper_factory(settings),
             )
     except Exception as exc:
         log.exception("recommendations collect crashed")

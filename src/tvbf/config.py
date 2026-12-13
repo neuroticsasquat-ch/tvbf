@@ -132,6 +132,31 @@ class Settings(BaseSettings):
     # has no use for it.
     recommendation_concurrency: int = Field(default=5, alias="RECOMMENDATION_CONCURRENCY")
 
+    # Which provider a new call or a new batch goes to (NEU-3017): `deepinfra` or
+    # `anthropic`, `llm.registry.PROVIDERS`. A plain string rather than a
+    # `Literal`, and checked by `synchronous.provider_refusal` when a job starts:
+    # a typo here must refuse the recommendations jobs, not the API's boot. A
+    # batch already out is collected with the provider its row records, so a
+    # switch never strands one.
+    recommendation_provider: str = Field(default="deepinfra", alias="RECOMMENDATION_PROVIDER")
+    # Anthropic, the second provider (NEU-3017). Typed and optional as
+    # `DEEPINFRA_API_KEY` is, for the same reason. The SDK would read
+    # `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the environment by itself;
+    # the clients pass the key and the base URL explicitly instead, so what they
+    # use is what this class says.
+    anthropic_api_key: str | None = Field(default=None, alias="ANTHROPIC_API_KEY")
+    # Our ceiling, not the provider's, as DeepInfra's is: one budget row
+    # (`anthropic`) shared by the synchronous and the batch client.
+    anthropic_rate_limit_requests: int = Field(default=5, alias="ANTHROPIC_RATE_LIMIT_REQUESTS")
+    anthropic_rate_limit_window_seconds: int = Field(
+        default=1, alias="ANTHROPIC_RATE_LIMIT_WINDOW_SECONDS"
+    )
+    # The sweep for unrecorded batches (NEU-3017 §7): submit and collect list the
+    # workspace's batches, and cancel and delete any no row records. **Off by
+    # default**, because it acts on every batch the key can see: turn it on only
+    # where `ANTHROPIC_API_KEY` comes from a workspace only tvbf uses.
+    anthropic_batch_sweep: bool = Field(default=False, alias="ANTHROPIC_BATCH_SWEEP")
+
     # Re-close registration without a deploy (NEU-1165 §2.4). Default false so
     # open registration is the steady state. Set true in the Coolify UI for an
     # abuse spike; the flag must never disable invite-based signup — a valid

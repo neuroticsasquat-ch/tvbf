@@ -15,7 +15,7 @@ vocabulary the job talks in, and anything wire-shaped belongs in `client.py`.
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol, Self
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,10 @@ class LLMRequestFailed(LLMError):
     survived the backoff curve; asking again immediately buys the same failure
     and spends a user's turn in the weekly pass on it.
 
+    **At Anthropic** (NEU-3017) it is any refused or failed request the SDK
+    reports, named by its status and error type, never by the provider's
+    message, and a batch line that `errored`, `expired` or was `canceled`.
+
     **In a batch** (NEU-2560) it is also what a result line carrying an error is,
     returned as a value by `OpenAICompatBatchClient.download`: that request went
     unanswered. And it is what a control call raises when its 2xx answer could not
@@ -123,6 +127,11 @@ class LLMModelNotFound(LLMRequestFailed):
     oldest accounts on every run, and a deadman message saying only that three
     users had failed.
 
+    **At Anthropic** (NEU-3017) it is a 404 whose error type is
+    `not_found_error`, raised by a synchronous call, and the value of a batch line
+    that `errored` with that type: the probe measured that a batch naming a model
+    the provider does not serve is created, and each line then errors so.
+
     A subclass of `LLMRequestFailed` so that every handler written against it
     still catches this. The weekly pass is the one caller that asks for it by
     name: it stops the pass at the first one, because the next user would get
@@ -137,6 +146,11 @@ class LLMResponseInvalid(LLMError):
     **The job retries this exactly once**, against the same payload. Malformed
     model JSON is frequently a one-off and a second call costs a fraction of a
     cent; a second failure is recorded as a failed run for that user.
+
+    **At Anthropic** (NEU-3017) it is also an answer that did not end on its own:
+    cut off at `max_tokens`, refused, or carrying no text. Only `stop_reason`
+    `end_turn` is believed (`anthropic.read_message`). A refusal is retried as any
+    other unbelievable answer is, with no fallback model.
 
     **In a batch** (NEU-2560) it arrives as a value in
     `OpenAICompatBatchClient.download`'s result, never raised: one line whose
@@ -157,6 +171,21 @@ class UnsupportedPromptError(ValueError):
     """
 
 
+class ChatClient(Protocol):
+    """What the synchronous side calls, whichever provider answers (NEU-3017).
+
+    `OpenAICompatClient` and `AnthropicClient` both satisfy it. Used as an async
+    context manager for a whole pass or rescue, and shared by every turn in
+    flight.
+    """
+
+    async def __aenter__(self) -> Self: ...
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def complete_json(self, prompt: Prompt) -> LLMResponse: ...
+
+
 @dataclass(frozen=True)
 class BatchRequest:
     """One line of a batch's input file: one user's question (NEU-2560).
@@ -171,8 +200,25 @@ class BatchRequest:
     prompt: Prompt
 
 
+@dataclass(frozen=True)
+class StagedBatch:
+    """A batch's requests, ready for `create` (NEU-3017 §5).
+
+    At DeepInfra, staging uploads the input file, so the handle holds its id and
+    nothing else. At Anthropic there is no file: the requests go in the create
+    call, so the handle holds them and no file id.
+    """
+
+    input_file_id: str | None
+    requests: tuple[BatchRequest, ...] = ()
+
+
 class BatchStatus(StrEnum):
-    """The eight statuses DeepInfra documents for a batch (read 2026-11-28)."""
+    """The eight statuses DeepInfra documents for a batch (read 2026-11-28).
+
+    Anthropic's three map onto these: `in_progress` and `canceling` are open,
+    `ended` is `COMPLETED` (`anthropic_batch`).
+    """
 
     VALIDATING = "validating"
     IN_PROGRESS = "in_progress"
@@ -224,8 +270,8 @@ class BatchState:
 
     @property
     def file_ids(self) -> tuple[str, ...]:
-        """Every provider file this batch holds, input first. What `delete_files`
-        takes once the batch is terminal."""
+        """Every provider file this batch holds, input first. What `delete`
+        takes once the batch is terminal. Empty for an Anthropic batch."""
         return tuple(
             file_id
             for file_id in (self.input_file_id, self.output_file_id, self.error_file_id)

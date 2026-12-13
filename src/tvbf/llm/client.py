@@ -206,7 +206,7 @@ def _usage_or_zero(completion: ChatCompletion) -> ChatUsage:
     return completion.usage
 
 
-def _parse_object(text: str) -> dict[str, Any]:
+def parse_object(text: str) -> dict[str, Any]:
     """The model's JSON object.
 
     A top-level object specifically: `response_format` makes the provider force
@@ -266,7 +266,7 @@ def read_completion(body: object) -> LLMResponse:
     text = _message_content(completion)
     usage = _usage_or_zero(completion)
     return LLMResponse(
-        parsed=_parse_object(text),
+        parsed=parse_object(text),
         text=text,
         input_tokens=usage.prompt_tokens,
         output_tokens=usage.completion_tokens,

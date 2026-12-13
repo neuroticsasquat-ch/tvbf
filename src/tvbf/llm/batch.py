@@ -8,10 +8,13 @@ file-id fields a batch reports, and the rule that a provider's error is reported
 by its **code, never its text**. The probe stays as the record of that run and is
 not rewritten onto this module.
 
-Five operations, one HTTP call each (retries aside): `upload`, `create`, `state`,
-`download`, `delete_files`. Nothing here submits a cohort, waits, or decides what
-a `custom_id` holds; those are NEU-2562's and NEU-2564's. There is no cancel: no
-caller needs one, and a batch ends by itself inside its 24-hour window.
+Five operations, one HTTP call each (retries aside): `stage` (the upload),
+`create`, `state`, `download`, `delete`. They are `cohort.BatchOperations`, the
+protocol the Anthropic batch client (NEU-3017) satisfies too, which is why the
+upload is called `stage` and the delete takes a batch id it ignores here. Nothing
+here submits a cohort, waits, or decides what a `custom_id` holds; those are
+NEU-2562's and NEU-2564's. There is no cancel: no caller needs one, and a batch
+ends by itself inside its 24-hour window.
 
 Four rules carry the design (`docs/specs/NEU-2560-deepinfra-batch-adapter.md`).
 
@@ -20,7 +23,7 @@ Four rules carry the design (`docs/specs/NEU-2560-deepinfra-batch-adapter.md`).
   has an expired batch's answers to read and every batch's files to delete.
 - **Retries are split by safety.** A read, a download and a delete use the chat
   client's rule. An upload and a create are retried only when the request
-  provably did not land (a 429, or a connection that never opened), since a
+  provably did not land (`retry.retry_if_unlanded`), since a
   second attempt after one that did land leaves an orphan file or starts a second
   batch. The 48-hour expiry is what covers an orphan.
 - **A line's failure is a value, not a raise.** `download` returns an
@@ -59,7 +62,7 @@ from tvbf.llm.retry import (
     Retry,
     RetryPolicy,
     call_with_retry,
-    retry_for_status,
+    retry_if_unlanded,
 )
 from tvbf.llm.types import (
     BatchRequest,
@@ -70,6 +73,7 @@ from tvbf.llm.types import (
     LLMRequestFailed,
     LLMResponse,
     LLMResponseInvalid,
+    StagedBatch,
 )
 from tvbf.rate_budget import Limiter, get_rate_limiter
 
@@ -110,19 +114,16 @@ TRANSFER_TIMEOUT = 120.0
 
 
 def _classify_unlanded(exc: BaseException) -> Retry | None:
-    """The retry rule for `upload` and `create`: only a failure that proves the
-    request did not land.
-
-    A 429 is the provider refusing before doing anything. A connection that never
-    opened sent nothing. Anything else, a read timeout or a 5xx included, may have
-    created a file or started a batch, and asking again could do it twice.
-    """
-    verdict: Retry | None = None
+    """`retry.retry_if_unlanded`'s rule for `stage` (the upload) and `create`, read
+    off `httpx`'s exceptions."""
+    status = headers = None
     if isinstance(exc, httpx.HTTPStatusError):
-        if exc.response.status_code == httpx.codes.TOO_MANY_REQUESTS:
-            verdict = retry_for_status(exc.response.status_code, exc.response.headers)
-    elif isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        verdict = Retry()
+        status, headers = exc.response.status_code, exc.response.headers
+    verdict = retry_if_unlanded(
+        status=status,
+        headers=headers,
+        never_connected=isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout),
+    )
     if verdict is not None:
         log.warning(
             "retrying the model provider after %s (retry_after=%s)",
@@ -333,8 +334,8 @@ class OpenAICompatBatchClient:
                 f"the request to the model provider failed: {type(exc).__name__}"
             ) from exc
 
-    async def upload(self, requests: Sequence[BatchRequest]) -> str:
-        """Upload `requests` as one batch input file and return its id.
+    async def stage(self, requests: Sequence[BatchRequest]) -> StagedBatch:
+        """Upload `requests` as one batch input file; the handle holds its id.
 
         Each line's body is `client._to_wire`'s, so JSON mode, `max_tokens` and
         the "json" guard are the synchronous call's own; an
@@ -381,15 +382,18 @@ class OpenAICompatBatchClient:
             },
             timeout=TRANSFER_TIMEOUT,
         )
-        return _read(FileObject, response, "the upload").id
+        return StagedBatch(input_file_id=_read(FileObject, response, "the upload").id)
 
-    async def create(self, input_file_id: str) -> BatchState:
+    async def create(self, staged: StagedBatch) -> BatchState:
         """Start a batch over an uploaded file and return its first state.
 
         If this fails, the input file is still at the provider, and deleting it
-        with `delete_files([input_file_id])` is the caller's job: the two calls
+        with `delete(None, [input_file_id])` is the caller's job: the two calls
         stay apart so the caller can record the file id first.
         """
+        if staged.input_file_id is None:
+            raise ValueError("a DeepInfra batch is created over an uploaded file; stage it first")
+        input_file_id = staged.input_file_id
         response = await self._send(
             "POST",
             "/batches",
@@ -485,8 +489,12 @@ class OpenAICompatBatchClient:
             )
         return results
 
-    async def delete_files(self, file_ids: Iterable[str]) -> None:
+    async def delete(self, batch_id: str | None, file_ids: Iterable[str]) -> None:
         """Delete each provider file named, and return only when all are gone.
+
+        `batch_id` is ignored: at DeepInfra a batch holds nothing once its files
+        are gone, and it is in the signature because Anthropic's batch is the
+        thing deleted there (NEU-3017 §5).
 
         Pass `state.file_ids` once a batch is terminal (the input, output and
         error file), or a bare input file id after a failed `create`. A file is
