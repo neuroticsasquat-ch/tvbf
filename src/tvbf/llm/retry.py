@@ -141,6 +141,29 @@ def retry_for_status(status: int, headers: Mapping[str, str] | None) -> Retry | 
     return None
 
 
+_TOO_MANY_REQUESTS = 429
+
+
+def retry_if_unlanded(
+    *, status: int | None, headers: Mapping[str, str] | None, never_connected: bool
+) -> Retry | None:
+    """The verdict for a call that must not happen twice: retry only if it provably did not land.
+
+    A batch upload or create (NEU-2560, and Anthropic's create, NEU-3017). A 429
+    is the provider refusing before doing anything. A connection that never
+    opened sent nothing. Anything else, a read timeout or a 5xx included, may
+    have created a file or started a batch, and asking again could do it twice.
+
+    One rule for both providers' clients: each reads the status and whether the
+    connection opened off its own HTTP library's exceptions, and hands them here.
+    """
+    if status == _TOO_MANY_REQUESTS:
+        return Retry(retry_after=retry_after_seconds(headers))
+    if status is None and never_connected:
+        return Retry()
+    return None
+
+
 async def call_with_retry[T](
     operation: Callable[[], Awaitable[T]],
     *,

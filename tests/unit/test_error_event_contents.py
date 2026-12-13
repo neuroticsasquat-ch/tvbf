@@ -30,12 +30,15 @@ from fastapi import APIRouter
 from httpx import ASGITransport, AsyncClient
 from py_vapid.utils import b64urlencode
 
+from tests.unit.llm.anthropic_wire import SECRET, Wire, error
 from tvbf.app.schemas import PasswordChangeRequest
 from tvbf.config import get_settings
 from tvbf.jobs.scheduled import scheduled_main
+from tvbf.llm.anthropic import AnthropicClient
 from tvbf.llm.client import OpenAICompatClient
 from tvbf.llm.registry import DEEPINFRA
-from tvbf.llm.types import Prompt, UnsupportedPromptError
+from tvbf.llm.retry import RetryPolicy
+from tvbf.llm.types import LLMRequestFailed, Prompt, UnsupportedPromptError
 from tvbf.main import create_app
 from tvbf.push.keys import generate
 from tvbf.push.sender import Sent, SubscriptionKeys
@@ -46,6 +49,7 @@ from tvbf.telemetry import init_sentry
 SECRETS = {
     "ADMIN_TOKEN": "admin-token-canary-1111",
     "DEEPINFRA_API_KEY": "deepinfra-canary-2222",
+    "ANTHROPIC_API_KEY": "anthropic-canary-4444",
     "VAPID_PRIVATE_KEY": "vapid-canary-3333",
     "RESEND_API_KEY": "resend-canary-5555",
     "LINEAR_API_KEY": "linear-canary-6666",
@@ -202,6 +206,48 @@ def _fresh_breadcrumbs() -> None:
 
 def _http_breadcrumbs(event: Any) -> list[dict[str, Any]]:
     return [b for b in event["breadcrumbs"]["values"] if b.get("category") == "httplib"]
+
+
+def _claude(wire: Wire) -> AnthropicClient:
+    return AnthropicClient(
+        api_key="test-key",
+        model="claude-opus-5-5",
+        output_schema={"type": "object"},
+        effort="medium",
+        rate_calls=5,
+        rate_window=1,
+        limiter=RateLimiter(20, 1),
+        policy=RetryPolicy(max_retries=0),
+        http_client=wire.http_client(),
+    )
+
+
+async def test_a_failed_claude_call_sends_no_event_of_its_own(transport, caplog):
+    """The SDK's integration, on by default, reports a failed call itself, request
+    and all (NEU-3017 N12). What the pass raises is reported once, by the pass,
+    and carries neither the payload nor the provider's message."""
+    init_sentry(job="weekly_recommendations")
+    _fresh_breadcrumbs()
+    payload = json.dumps({"liked": [["A Canary Among Shows", 2019, 100, 5.0]]})
+    wire = Wire({("POST", "/v1/messages"): error(500, "api_error")})
+
+    with caplog.at_level("INFO", logger="httpx2"):
+        async with _claude(wire) as client:
+            with pytest.raises(LLMRequestFailed) as failed:
+                await client.complete_json(Prompt(system="Answer in JSON.", user=payload))
+    sentry_sdk.flush()
+    assert transport.events == []
+    # The SDK's transport logged the request, or the breadcrumb check below says nothing.
+    assert any("api.anthropic.com" in r.getMessage() for r in caplog.records)
+
+    sentry_sdk.capture_exception(failed.value)
+    sentry_sdk.flush()
+    [event] = transport.events
+    sent = _serialised(event)
+    assert "A Canary Among Shows" not in sent and SECRET not in sent
+    assert [b for b in event["breadcrumbs"]["values"] if b.get("category") == "httpx2"] == []
+    [crumb] = _http_breadcrumbs(event)
+    assert crumb["data"]["url"] == "https://api.anthropic.com"
 
 
 @respx.mock

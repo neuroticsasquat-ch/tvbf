@@ -9,6 +9,7 @@ import time
 import pytest
 
 from tvbf.rate_budget import (
+    ANTHROPIC_BUCKET,
     BUCKETS,
     DEEPINFRA_BUCKET,
     TVMAZE_BUCKET,
@@ -79,7 +80,9 @@ def test_every_registered_source_names_a_distinct_bucket():
 
     TV Maze is read by the airdate oracle alone (NEU-1145) and fills nothing;
     DeepInfra is a model provider rather than a catalog source at all
-    (NEU-1099). They are separate ceilings precisely because they are separate
+    (NEU-1099), and so is Anthropic (NEU-3017), with a row of its own because a
+    switch of `RECOMMENDATION_PROVIDER` must not hand one provider's ceiling to
+    the other. They are separate ceilings precisely because they are separate
     upstreams, and a shared row would let a nightly oracle pass eat the weekly
     recommendations pass's budget.
 
@@ -90,6 +93,7 @@ def test_every_registered_source_names_a_distinct_bucket():
     assert BUCKETS == {
         "tvmaze": TVMAZE_BUCKET,
         "deepinfra": DEEPINFRA_BUCKET,
+        "anthropic": ANTHROPIC_BUCKET,
     }
     rows = {(b.table, b.key) for b in BUCKETS.values()}
     assert len(rows) == len(BUCKETS)

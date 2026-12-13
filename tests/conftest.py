@@ -170,7 +170,8 @@ def _reset_rate_limiter():
     have their own integration tests in `tests/integration/test_rate_budget.py`.
 
     The sources this covers are the registered ones, TV Maze (the airdate
-    oracle's client) and DeepInfra (the chat and batch clients). `TMDBClient` is
+    oracle's client), DeepInfra and Anthropic (each one's chat and batch
+    clients, NEU-3017). `TMDBClient` is
     not among them since NEU-2700: ops' TMDB proxy holds that budget, so the
     client builds no limiter and there is nothing here to swap for it.
 

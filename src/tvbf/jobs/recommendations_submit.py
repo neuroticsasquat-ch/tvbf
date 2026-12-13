@@ -12,14 +12,16 @@ the process around it.
 once it ends, whatever its exit. A submit run by hand outside Prefect starts none:
 the next daily look, or *Run* on `tvbf-batch-wait`, picks its batch up.
 
-Before the lock, each exiting 1: the revision check, then `RECOMMENDATION_MODEL`
-and `DEEPINFRA_API_KEY` both set. Then it holds the weekly pass's advisory lock
-for the whole submit, and only for it: a batch that is out holds nothing. A lock
-already held logs and exits 0, as the pass does.
+Before the lock, each exiting 1: the revision check, then
+`synchronous.provider_refusal` (a known `RECOMMENDATION_PROVIDER`,
+`RECOMMENDATION_MODEL` and that provider's key set; NEU-3017). Then it holds the
+weekly pass's advisory lock for the whole submit, and only for it: a batch that
+is out holds nothing. A lock already held logs and exits 0, as the pass does.
 
 **Exit codes:** 1 when the submit failed (its requests are dropped and the batch
-row marked `failed`, so the hash gate sends those users next time) or a delete of
-a provider file failed; 0 otherwise, including "a batch is already open" and
+row marked `failed`, so the hash gate sends those users next time), a delete at
+the provider failed, or the sweep for unrecorded batches failed (NEU-3017 §7,
+only with `ANTHROPIC_BATCH_SWEEP` on); 0 otherwise, including "a batch is already open" and
 "nobody needs a call".
 
 ## The deadman (NEU-2565)
@@ -61,14 +63,20 @@ from tvbf.jobs.scheduled import (
 )
 from tvbf.jobs.weekly_recommendations import advisory_lock
 from tvbf.logging_config import configure_logging
-from tvbf.recommendations import cohort
+from tvbf.recommendations import cohort, synchronous
 from tvbf.telemetry import init_sentry, record_handled_exception
 
 log = logging.getLogger(__name__)
 
 
-async def run(settings: Settings, make_client: cohort.ClientFactory | None = None) -> int:
-    """The whole job. Returns the exit code. `make_client` is the tests' seam."""
+async def run(
+    settings: Settings,
+    make_client: cohort.ClientFactory | None = None,
+    make_sweeper: cohort.SweeperFactory | None = None,
+) -> int:
+    """The whole job. Returns the exit code. `make_client` and `make_sweeper` are the
+    tests' seams; without them, both are built from settings (the sweeper only when
+    `ANTHROPIC_BATCH_SWEEP` is on)."""
     healthcheck = settings.healthcheck_recommendations_url
     started = time.monotonic()
     try:
@@ -80,9 +88,11 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
         await report_down(healthcheck, failure_message(exc), exc=exc)
         return 1
     model = settings.recommendation_model
-    if not model or not settings.deepinfra_api_key:
-        log.error("RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
-        await ping_down(healthcheck, "RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
+    refusal = synchronous.provider_refusal(settings)
+    if refusal is not None or not model:
+        message = refusal or "RECOMMENDATION_MODEL is not set"
+        log.error(message)
+        await ping_down(healthcheck, message)
         return 1
 
     try:
@@ -91,7 +101,10 @@ async def run(settings: Settings, make_client: cohort.ClientFactory | None = Non
                 log.info("another recommendations job holds the lock; nothing to do")
                 return 0
             result = await cohort.submit(
-                model=model, make_client=make_client or cohort.client_factory(settings)
+                provider=settings.recommendation_provider,
+                model=model,
+                make_client=make_client or cohort.client_factory(settings),
+                make_sweeper=make_sweeper or cohort.sweeper_factory(settings),
             )
     except Exception as exc:
         log.exception("recommendations submit crashed")

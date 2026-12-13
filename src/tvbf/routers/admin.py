@@ -15,7 +15,11 @@ from tvbf.catalog.runs import create_run, finalize_run, find_live_run
 from tvbf.config import Settings, get_settings
 from tvbf.db import SessionLocal
 from tvbf.deps import get_session, require_admin
-from tvbf.jobs.weekly_recommendations import concurrency_refusal, run_pass_if_free
+from tvbf.jobs.weekly_recommendations import (
+    concurrency_refusal,
+    provider_refusal,
+    run_pass_if_free,
+)
 from tvbf.telemetry import record_handled_exception
 from tvbf.tmdb.client import TMDBClient
 from tvbf.tmdb.ingest import run_catalog_ingest
@@ -240,11 +244,9 @@ async def trigger_weekly_recommendations(
     before the task is spawned.
     """
     user_id = body.user_id if body is not None else None
-    if not settings.recommendation_model or not settings.deepinfra_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set",
-        )
+    refusal = provider_refusal(settings)
+    if refusal is not None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=refusal)
     refusal = concurrency_refusal(settings)
     if refusal is not None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=refusal)

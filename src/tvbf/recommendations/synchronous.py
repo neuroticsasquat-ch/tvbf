@@ -39,9 +39,11 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.config import Settings
+from tvbf.llm.anthropic import AnthropicClient
 from tvbf.llm.client import OpenAICompatClient
-from tvbf.llm.registry import DEEPINFRA
+from tvbf.llm.registry import ANTHROPIC, DEEPINFRA, PROVIDERS
 from tvbf.llm.types import (
+    ChatClient,
     LLMError,
     LLMModelNotFound,
     LLMResponseInvalid,
@@ -50,7 +52,7 @@ from tvbf.llm.types import (
 )
 from tvbf.recommendations import answer
 from tvbf.recommendations.payload import TastePayload
-from tvbf.recommendations.prompt import build_prompt
+from tvbf.recommendations.prompt import OUTPUT_SCHEMA, build_prompt
 from tvbf.telemetry import record_handled_exception
 
 log = logging.getLogger(__name__)
@@ -93,13 +95,49 @@ def concurrency_refusal(settings: Settings) -> str | None:
     )
 
 
-def client(settings: Settings, model: str) -> OpenAICompatClient:
-    """The chat client the synchronous side calls, on the shared DeepInfra budget.
+CLAUDE_EFFORT = "medium"
+"""The effort every Claude request carries (NEU-3017 N8): NEU-3016's measurement.
+
+A constant, not a setting: changing it is a new benchmark, not an edit.
+"""
+
+
+def provider_refusal(settings: Settings) -> str | None:
+    """Why the recommendations jobs cannot call a provider, or `None` when they can.
+
+    Beside `concurrency_refusal`, and called where `DEEPINFRA_API_KEY` alone used
+    to be checked: the weekly pass, submit, collect and the admin trigger's 503
+    (NEU-3017 §3). Each keeps its exit code, ping and status. With the provider
+    unset the message is the one those four have always given.
+    """
+    provider = settings.recommendation_provider
+    if provider not in PROVIDERS:
+        return f"RECOMMENDATION_PROVIDER is {provider!r}; it must be one of {', '.join(PROVIDERS)}"
+    key = settings.anthropic_api_key if provider == ANTHROPIC else settings.deepinfra_api_key
+    if not settings.recommendation_model or not key:
+        return f"RECOMMENDATION_MODEL and {provider.upper()}_API_KEY must both be set"
+    if settings.anthropic_batch_sweep and not settings.anthropic_api_key:
+        return "ANTHROPIC_BATCH_SWEEP is on and ANTHROPIC_API_KEY is not set"
+    return None
+
+
+def client(settings: Settings, model: str) -> ChatClient:
+    """The chat client the synchronous side calls, for `RECOMMENDATION_PROVIDER`.
 
     Constructed once for a whole pass or rescue rather than per user, and shared
-    by every turn in flight: one `httpx` connection pool and one limiter across
-    the run is what keeps overlapping turns on one budget.
+    by every turn in flight: one connection pool and one limiter across the run
+    is what keeps overlapping turns on one budget. The provider is checked by
+    `provider_refusal` before this is reached.
     """
+    if settings.recommendation_provider == ANTHROPIC:
+        return AnthropicClient(
+            api_key=settings.anthropic_api_key,
+            model=model,
+            output_schema=OUTPUT_SCHEMA,
+            effort=CLAUDE_EFFORT,
+            rate_calls=settings.anthropic_rate_limit_requests,
+            rate_window=settings.anthropic_rate_limit_window_seconds,
+        )
     return OpenAICompatClient(
         provider=DEEPINFRA,
         api_key=settings.deepinfra_api_key,
@@ -110,7 +148,7 @@ def client(settings: Settings, model: str) -> OpenAICompatClient:
 
 
 async def attempt(
-    chat: OpenAICompatClient,
+    chat: ChatClient,
     db: AsyncSession,
     prompt: Prompt,
     payload: TastePayload,
@@ -124,7 +162,7 @@ async def attempt(
     return await answer.read_response(db, response, excluded_show_ids=payload.excluded_show_ids)
 
 
-async def ask(chat: OpenAICompatClient, db: AsyncSession, payload: TastePayload) -> answer.Attempt:
+async def ask(chat: ChatClient, db: AsyncSession, payload: TastePayload) -> answer.Attempt:
     """One user's call **and the reading of its answer**, retried at most once.
 
     Only the pass calls this. The rescue's batch request already spent the first

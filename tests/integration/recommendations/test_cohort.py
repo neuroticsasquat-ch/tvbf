@@ -50,6 +50,7 @@ from tvbf.jobs import (
     weekly_recommendations,
 )
 from tvbf.jobs.weekly_recommendations import ADVISORY_LOCK_KEY
+from tvbf.llm.registry import ANTHROPIC, DEEPINFRA
 from tvbf.llm.types import (
     BatchRequest,
     BatchState,
@@ -59,6 +60,7 @@ from tvbf.llm.types import (
     LLMRequestFailed,
     LLMResponse,
     LLMResponseInvalid,
+    StagedBatch,
 )
 from tvbf.recommendations import answer, cohort, synchronous
 from tvbf.recommendations.payload import PROMPT_VERSION, build_payload
@@ -77,12 +79,21 @@ PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$not-a-real-hash"
 
 
 class FakeBatchClient:
-    """The five batch operations, scripted, recording what was asked of them."""
+    """The five batch operations, scripted, recording what was asked of them.
 
-    def __init__(self) -> None:
+    `files` says which provider it plays (NEU-3017): DeepInfra's batch has files
+    and a stage that uploads one; Anthropic's has none, so its stage holds the
+    requests and its delete is of the batch.
+    """
+
+    def __init__(self, *, provider: str = DEEPINFRA) -> None:
+        self.provider = provider
+        self.files = provider == DEEPINFRA
         self.calls: list[str] = []
         self.uploaded: list[BatchRequest] = []
         self.deleted: list[list[str]] = []
+        self.deleted_batches: list[str | None] = []
+        self.listed: list[BatchState] = []
         self.create_raises: Exception | None = None
         self.delete_raises: Exception | None = None
         self.state_raises: Exception | None = None
@@ -95,16 +106,16 @@ class FakeBatchClient:
     async def __aexit__(self, *exc: object) -> None:
         return None
 
-    async def upload(self, requests: Sequence[BatchRequest]) -> str:
-        self.calls.append("upload")
+    async def stage(self, requests: Sequence[BatchRequest]) -> StagedBatch:
+        self.calls.append("stage")
         self.uploaded = list(requests)
-        return "file-input"
+        return StagedBatch("file-input" if self.files else None, tuple(requests))
 
-    async def create(self, input_file_id: str) -> BatchState:
+    async def create(self, staged: StagedBatch) -> BatchState:
         self.calls.append("create")
         if self.create_raises is not None:
             raise self.create_raises
-        return self._state(BatchStatus.VALIDATING)
+        return self._state(BatchStatus.IN_PROGRESS if not self.files else BatchStatus.VALIDATING)
 
     async def state(self, batch_id: str) -> BatchState:
         self.calls.append("state")
@@ -116,25 +127,34 @@ class FakeBatchClient:
         self.calls.append("download")
         return dict(self.results)
 
-    async def delete_files(self, file_ids: Iterable[str]) -> None:
-        self.calls.append("delete_files")
+    async def delete(self, batch_id: str | None, file_ids: Iterable[str]) -> None:
+        self.calls.append("delete")
         self.deleted.append(list(file_ids))
+        self.deleted_batches.append(batch_id)
         if self.delete_raises is not None:
             raise self.delete_raises
 
+    async def list_batches(self) -> list[BatchState]:
+        self.calls.append("list")
+        return list(self.listed)
+
     def _state(self, status: BatchStatus) -> BatchState:
         finished = status == BatchStatus.COMPLETED
+        files = self.files
         return BatchState(
             id="batch-provider",
             status=status,
             raw_status=status.value,
-            input_file_id="file-input",
-            output_file_id="file-output" if finished else None,
-            error_file_id="file-error" if finished else None,
+            input_file_id="file-input" if files else None,
+            output_file_id="file-output" if finished and files else None,
+            error_file_id="file-error" if finished and files else None,
         )
 
-    def factory(self, model: str) -> "FakeBatchClient":
-        assert model == MODEL
+    def factory(self, provider: str, model: str) -> "FakeBatchClient":
+        assert (provider, model) == (self.provider, MODEL)
+        return self
+
+    def sweeper(self) -> "FakeBatchClient":
         return self
 
 
@@ -280,16 +300,22 @@ class Chat:
         return self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
 
 
-async def _submit(settings, fake: FakeBatchClient) -> int:
+async def _submit(settings, fake: FakeBatchClient, sweeper=None) -> int:
     with respx.mock:
-        return await recommendations_submit.run(settings, make_client=fake.factory)
+        return await recommendations_submit.run(
+            settings, make_client=fake.factory, make_sweeper=sweeper
+        )
 
 
-async def _collect(settings, fake: FakeBatchClient, chat: Callable[..., Any] | None = None) -> int:
+async def _collect(
+    settings, fake: FakeBatchClient, chat: Callable[..., Any] | None = None, sweeper=None
+) -> int:
     with respx.mock:
         if chat is not None:
             respx.post(COMPLETIONS).mock(side_effect=chat)
-        return await recommendations_collect.run(settings, make_client=fake.factory)
+        return await recommendations_collect.run(
+            settings, make_client=fake.factory, make_sweeper=sweeper
+        )
 
 
 def _with_concurrency(monkeypatch, bound: int):
@@ -414,7 +440,7 @@ class TestSubmit:
 
         assert await _submit(provider, fake) == 0
 
-        assert fake.calls == ["upload", "create"]
+        assert fake.calls == ["stage", "create"]
         assert len(fake.uploaded) == 3
         (batch,) = await _batches(session)
         assert batch.status == batches.OPEN
@@ -474,7 +500,11 @@ class TestSubmit:
         session.add_all(
             [
                 RecommendationBatch(
-                    status=status, model=MODEL, prompt_version=PROMPT_VERSION, request_count=1
+                    status=status,
+                    provider=DEEPINFRA,
+                    model=MODEL,
+                    prompt_version=PROMPT_VERSION,
+                    request_count=1,
                 )
                 for status in (batches.OPEN, batches.SUBMITTING)
             ]
@@ -512,7 +542,7 @@ class TestSubmit:
         fake.delete_raises = None
         fake.calls.clear()
         assert await _collect(provider, fake) == 0
-        assert fake.calls == ["delete_files"]
+        assert fake.calls == ["delete"]
         (batch,) = await _batches(session)
         assert batch.files_deleted_at is not None
 
@@ -521,6 +551,7 @@ class TestSubmit:
         (user,) = await _users(session, 1)
         dead = RecommendationBatch(
             status=batches.SUBMITTING,
+            provider=DEEPINFRA,
             model=MODEL,
             prompt_version=PROMPT_VERSION,
             request_count=1,
@@ -569,6 +600,7 @@ class TestSubmit:
         session.add(
             RecommendationBatch(
                 status=batches.SUBMITTING,
+                provider=DEEPINFRA,
                 model=MODEL,
                 prompt_version=PROMPT_VERSION,
                 request_count=0,
@@ -763,7 +795,7 @@ class TestCollect:
         fake.calls.clear()
         assert await _collect(provider, fake) == 0
 
-        assert fake.calls == ["delete_files"]
+        assert fake.calls == ["delete"]
         assert fake.deleted[-1] == ["file-input", "file-output", "file-error"]
         (batch,) = await _batches(session)
         assert batch.files_deleted_at is not None
@@ -1241,7 +1273,7 @@ class TestRescue:
 
         assert await _collect(provider, fake, first_call) == 0
 
-        assert seen and seen[0][-1] == "delete_files"
+        assert seen and seen[0][-1] == "delete"
 
     async def test_a_failure_that_cannot_be_recorded_stays_rescuable(
         self, session, catalog, provider, fake, monkeypatch
@@ -1534,3 +1566,171 @@ class TestTheDeadman:
         fake.state_raises = RuntimeError("502")
 
         assert await _pinged(recommendations_collect, deadman, fake) == (1, [])
+
+
+# --- Two providers and the sweep (NEU-3017) ----------------------------------
+
+
+@pytest.fixture
+def claude(monkeypatch, provider):
+    """`provider`'s settings switched to Anthropic; `provider` clears them."""
+    monkeypatch.setenv("RECOMMENDATION_PROVIDER", ANTHROPIC)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    get_settings.cache_clear()
+    return get_settings()
+
+
+@pytest.fixture
+def claude_fake() -> FakeBatchClient:
+    return FakeBatchClient(provider=ANTHROPIC)
+
+
+def _listed(batch_id: str, status: BatchStatus, raw: str, total: int = 2) -> BatchState:
+    return BatchState(
+        id=batch_id,
+        status=status,
+        raw_status=raw,
+        input_file_id=None,
+        output_file_id=None,
+        error_file_id=None,
+        total=total,
+    )
+
+
+class TestTwoProviders:
+    async def test_the_row_records_the_provider_the_setting_names(
+        self, session, catalog, claude, claude_fake
+    ):
+        await _submitted(session, claude, claude_fake, 2)
+
+        (batch,) = await _batches(session)
+        assert (batch.provider, batch.status) == (ANTHROPIC, batches.OPEN)
+        assert (batch.input_file_id, batch.provider_batch_id) == (None, "batch-provider")
+
+    async def test_an_anthropic_batch_is_collected_and_then_deleted(
+        self, session, catalog, claude, claude_fake
+    ):
+        users = await _submitted(session, claude, claude_fake, 2)
+        requests = await _requests(session)
+        claude_fake.results = {str(requests[u.id].id): _answer(("Dark", 2017)) for u in users}
+
+        assert await _collect(claude, claude_fake) == 0
+
+        (batch,) = await _batches(session)
+        assert batch.status == batches.COLLECTED and batch.files_deleted_at is not None
+        assert (claude_fake.deleted_batches, claude_fake.deleted) == (["batch-provider"], [[]])
+        assert {s.status for u in users for s in await _sets(session, u.id)} == {
+            SET_STATUS_SUCCEEDED
+        }
+
+    async def test_collect_asks_the_rows_provider_not_the_settings(
+        self, session, catalog, provider, fake, monkeypatch
+    ):
+        users = await _submitted(session, provider, fake, 1)
+        requests = await _requests(session)
+        fake.results = {str(requests[users[0].id].id): _answer(("Dark", 2017))}
+        monkeypatch.setenv("RECOMMENDATION_PROVIDER", ANTHROPIC)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        get_settings.cache_clear()
+
+        # `fake.factory` refuses any provider but DeepInfra, the row's.
+        assert await _collect(get_settings(), fake) == 0
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is not None
+
+    async def test_a_batch_created_whose_commit_fails_is_deleted_later(
+        self, session, catalog, claude, claude_fake, monkeypatch
+    ):
+        await _users(session, 1)
+        original = cohort._now
+        failed = []
+
+        def now_once_broken():
+            if "create" in claude_fake.calls and not failed:
+                failed.append(True)
+                raise RuntimeError("the commit's connection dropped")
+            return original()
+
+        monkeypatch.setattr(cohort, "_now", now_once_broken)
+        claude_fake.delete_raises = LLMRequestFailed("batch batch-provider is canceling")
+
+        assert await _submit(claude, claude_fake) == 1
+        (batch,) = await _batches(session)
+        assert (batch.status, batch.provider_batch_id) == (batches.FAILED, "batch-provider")
+        assert batch.files_deleted_at is None
+
+        claude_fake.delete_raises = None
+        assert await _collect(claude, claude_fake) == 0
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is not None
+        assert claude_fake.deleted_batches == ["batch-provider", "batch-provider"]
+
+
+class TestTheSweep:
+    async def test_nothing_unrecorded_touches_nothing(self, session, claude_fake):
+        assert await cohort.sweep(claude_fake.sweeper) is False
+        assert claude_fake.calls == ["list"]
+        assert await _count(session, RecommendationBatch) == 0
+
+    async def test_an_ended_batch_is_deleted_and_adopted(self, session, claude_fake):
+        claude_fake.listed = [_listed("lost-1", BatchStatus.COMPLETED, "ended")]
+
+        assert await cohort.sweep(claude_fake.sweeper) is False
+
+        (row,) = await _batches(session)
+        assert (row.provider, row.provider_batch_id, row.status) == (
+            ANTHROPIC,
+            "lost-1",
+            batches.FAILED,
+        )
+        assert (row.request_count, row.provider_status) == (2, "ended")
+        assert row.files_deleted_at is not None and row.closed_at is not None
+        assert (await cohort.read_outstanding()).outstanding is False
+
+    async def test_one_in_progress_is_adopted_with_its_delete_left_for_collect(
+        self, session, claude_fake
+    ):
+        claude_fake.listed = [_listed("lost-1", BatchStatus.IN_PROGRESS, "in_progress")]
+        claude_fake.delete_raises = LLMRequestFailed("cancelled, and still ending")
+
+        assert await cohort.sweep(claude_fake.sweeper) is False
+
+        (row,) = await _batches(session)
+        assert row.files_deleted_at is None
+        assert (await cohort.read_outstanding()).outstanding is True
+
+    async def test_a_recorded_batch_is_not_swept(self, session, catalog, claude, claude_fake):
+        await _submitted(session, claude, claude_fake, 1)
+        claude_fake.calls.clear()
+        claude_fake.listed = [_listed("batch-provider", BatchStatus.IN_PROGRESS, "in_progress")]
+
+        assert await cohort.sweep(claude_fake.sweeper) is False
+        assert claude_fake.calls == ["list"]
+
+    async def test_more_than_the_limit_touches_none_and_fails(self, session, claude_fake):
+        claude_fake.listed = [
+            _listed(f"lost-{n}", BatchStatus.COMPLETED, "ended")
+            for n in range(cohort.SWEEP_LIMIT + 1)
+        ]
+
+        assert await cohort.sweep(claude_fake.sweeper) is True
+        assert claude_fake.calls == ["list"]
+        assert await _count(session, RecommendationBatch) == 0
+
+    async def test_a_failed_sweep_fails_the_run_and_stops_nothing(
+        self, session, catalog, claude, claude_fake
+    ):
+        await _users(session, 1)
+        claude_fake.listed = [
+            _listed(f"lost-{n}", BatchStatus.COMPLETED, "ended")
+            for n in range(cohort.SWEEP_LIMIT + 1)
+        ]
+
+        assert await _submit(claude, claude_fake, claude_fake.sweeper) == 1
+        assert "create" in claude_fake.calls
+
+    def test_the_setting_off_builds_no_sweeper(self, claude, monkeypatch):
+        assert cohort.sweeper_factory(claude) is None
+        monkeypatch.setenv("ANTHROPIC_BATCH_SWEEP", "true")
+        get_settings.cache_clear()
+        assert cohort.sweeper_factory(get_settings()) is not None

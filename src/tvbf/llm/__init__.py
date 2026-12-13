@@ -21,23 +21,34 @@ knows how to ask a model for JSON; the taste payload (M2), storage and resolutio
 
 `batch.py` (NEU-2560) asks the same question later, at the batch price: a file of
 one-user requests the provider answers within its window.
+
+`anthropic.py` and `anthropic_batch.py` (NEU-3017) ask Claude the same two ways,
+on the official SDK. The port left Anthropic out because one provider was in
+use; NEU-3016 measured that Claude answers the weekly prompt better, and
+`RECOMMENDATION_PROVIDER` chooses between the two.
 """
 
+from tvbf.llm.anthropic import AnthropicClient as AnthropicClient
+from tvbf.llm.anthropic_batch import AnthropicBatchClient as AnthropicBatchClient
 from tvbf.llm.batch import BATCH_FILE_EXPIRY_SECONDS as BATCH_FILE_EXPIRY_SECONDS
 from tvbf.llm.batch import OpenAICompatBatchClient as OpenAICompatBatchClient
 from tvbf.llm.client import SOURCE as SOURCE
 from tvbf.llm.client import OpenAICompatClient as OpenAICompatClient
+from tvbf.llm.registry import ANTHROPIC as ANTHROPIC
 from tvbf.llm.registry import DEEPINFRA as DEEPINFRA
+from tvbf.llm.registry import PROVIDERS as PROVIDERS
 from tvbf.llm.registry import base_url_for as base_url_for
 from tvbf.llm.retry import DEFAULT_RETRY_POLICY as DEFAULT_RETRY_POLICY
 from tvbf.llm.retry import RetryPolicy as RetryPolicy
 from tvbf.llm.types import BatchRequest as BatchRequest
 from tvbf.llm.types import BatchState as BatchState
 from tvbf.llm.types import BatchStatus as BatchStatus
+from tvbf.llm.types import ChatClient as ChatClient
 from tvbf.llm.types import LLMError as LLMError
 from tvbf.llm.types import LLMModelNotFound as LLMModelNotFound
 from tvbf.llm.types import LLMRequestFailed as LLMRequestFailed
 from tvbf.llm.types import LLMResponse as LLMResponse
 from tvbf.llm.types import LLMResponseInvalid as LLMResponseInvalid
 from tvbf.llm.types import Prompt as Prompt
+from tvbf.llm.types import StagedBatch as StagedBatch
 from tvbf.llm.types import UnsupportedPromptError as UnsupportedPromptError

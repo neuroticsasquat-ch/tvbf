@@ -1050,7 +1050,12 @@ class RecommendationBatch(Base):
     `submitting` (recorded, not yet created at the provider: seconds, inside a
     submit that holds the lock), `open` (created and not yet collected),
     `collected` (every request read; files may still await a delete) and
-    `failed` (the submit produced no batch).
+    `failed` (the submit produced no batch, or the sweep adopted a batch no row
+    recorded, NEU-3017 §7).
+
+    For an Anthropic batch (NEU-3017) the three file ids stay null: there are no
+    files, and what collect deletes is the batch, by `provider_batch_id`.
+    `files_deleted_at` is then when the batch was deleted.
 
     **At most one row is open**, and `uq_recommendation_batch_one_open` is what
     makes that a property of the table rather than of the code that checks
@@ -1069,6 +1074,10 @@ class RecommendationBatch(Base):
             "status IN ('submitting', 'open', 'collected', 'failed')",
             name="ck_recommendation_batch_status",
         ),
+        CheckConstraint(
+            "provider IN ('deepinfra', 'anthropic')",
+            name="ck_recommendation_batch_provider",
+        ),
         Index(
             "uq_recommendation_batch_one_open",
             text("(true)"),
@@ -1080,6 +1089,10 @@ class RecommendationBatch(Base):
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), server_default=text("gen_random_uuid()"))
     status: Mapped[str] = mapped_column(Text, nullable=False)
+    # The provider the batch was sent to (NEU-3017 N1). Collect and the delete
+    # retry build each batch's client from its own row, so a batch open across a
+    # switch of `RECOMMENDATION_PROVIDER` is still collected where it lives.
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str] = mapped_column(Text, nullable=False)
     prompt_version: Mapped[str] = mapped_column(Text, nullable=False)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False)

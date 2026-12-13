@@ -166,7 +166,7 @@ from tvbf.jobs.scheduled import (
     refuse_on_revision_mismatch,
     report_down,
 )
-from tvbf.llm.client import OpenAICompatClient
+from tvbf.llm.types import ChatClient
 from tvbf.logging_config import configure_logging
 from tvbf.recommendations import answer, synchronous
 from tvbf.recommendations.answer import (
@@ -186,6 +186,7 @@ from tvbf.recommendations.synchronous import (
 )
 from tvbf.recommendations.synchronous import MAX_CONCURRENCY as MAX_CONCURRENCY
 from tvbf.recommendations.synchronous import concurrency_refusal as concurrency_refusal
+from tvbf.recommendations.synchronous import provider_refusal as provider_refusal
 from tvbf.telemetry import init_sentry, record_handled_exception
 
 log = logging.getLogger(__name__)
@@ -316,7 +317,7 @@ async def advisory_lock() -> AsyncIterator[bool]:
 async def _generate_for_user(
     db: AsyncSession,
     *,
-    client: OpenAICompatClient,
+    client: ChatClient,
     user_id: UUID,
     model: str,
 ) -> UserOutcome:
@@ -596,7 +597,8 @@ async def run(args: argparse.Namespace) -> int:
         await report_down(healthcheck, failure_message(exc), exc=exc)
         return 1
 
-    if not settings.recommendation_model or not settings.deepinfra_api_key:
+    refusal = provider_refusal(settings)
+    if refusal is not None:
         # Checked before the work list — and, since NEU-1110, before the lock —
         # rather than at the first call: a pass that compiles five payloads and
         # then discovers it cannot authenticate has spent five users' turns
@@ -609,8 +611,11 @@ async def run(args: argparse.Namespace) -> int:
         # *concurrent pass*; a deployment that cannot authenticate is broken
         # whoever else is running, and 0 there hides a typo'd env var behind
         # whatever happened to be in flight.
-        log.error("RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
-        await ping_down(healthcheck, "RECOMMENDATION_MODEL and DEEPINFRA_API_KEY must both be set")
+        #
+        # `synchronous.provider_refusal` since NEU-3017, which also names an
+        # unknown `RECOMMENDATION_PROVIDER` and the chosen provider's key.
+        log.error(refusal)
+        await ping_down(healthcheck, refusal)
         return 1
     refusal = concurrency_refusal(settings)
     if refusal is not None:

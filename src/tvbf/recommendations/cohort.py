@@ -18,9 +18,25 @@ section numbers below are its own.
 batch is out (§8). So a waiting batch never blocks a deploy.
 
 **The seam is the batch client.** Submit and collect take a factory that builds
-one for a model, so tests pass a fake with the five operations and no test
-reaches the provider (§9). `client_factory` builds the real one. The rescue's
-chat client is `synchronous.client`, which tests reach at the wire with `respx`.
+one for a provider and a model, so tests pass a fake with the five operations and
+no test reaches the provider (§9). `client_factory` builds the real one. The
+rescue's chat client is `synchronous.client`, which tests reach at the wire with
+`respx`.
+
+## Two providers (NEU-3017)
+
+`docs/specs/NEU-3017-anthropic-recommendation-clients.md` §5 and §7.
+
+- **A batch row records its provider** (N1). Submit uses
+  `RECOMMENDATION_PROVIDER`; collect and the delete retry build each batch's
+  client from its own row, so a batch open across a switch is collected, and
+  deleted, where it lives.
+- **One protocol for both** (N2): stage, create, state, download, delete. At
+  DeepInfra, `stage` uploads the input file; at Anthropic it sends nothing, and
+  `delete` deletes the batch itself rather than files.
+- **The sweep for unrecorded batches** (§7), on only when
+  `ANTHROPIC_BATCH_SWEEP` is true: a batch at Anthropic that no row records is
+  cancelled, deleted and adopted as a `failed` row.
 
 ## The rescue (NEU-2563)
 
@@ -60,6 +76,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
+import sentry_sdk
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.models import (
@@ -73,20 +90,23 @@ from tvbf.app.repos import recommendation_batch_repo as batches
 from tvbf.app.repos import recommendation_repo, user_repo
 from tvbf.config import Settings
 from tvbf.db import SessionLocal
+from tvbf.llm.anthropic_batch import AnthropicBatchClient
 from tvbf.llm.batch import BATCH_FILE_EXPIRY_SECONDS, OpenAICompatBatchClient
-from tvbf.llm.client import OpenAICompatClient
-from tvbf.llm.registry import DEEPINFRA
+from tvbf.llm.registry import ANTHROPIC, DEEPINFRA
 from tvbf.llm.types import (
     BatchRequest,
     BatchState,
+    ChatClient,
     LLMError,
     LLMModelNotFound,
+    LLMRequestFailed,
     LLMResponse,
     LLMResponseInvalid,
+    StagedBatch,
 )
 from tvbf.recommendations import answer, exclusion, synchronous
 from tvbf.recommendations.payload import PROMPT_VERSION, TastePayload, build_payload
-from tvbf.recommendations.prompt import build_prompt
+from tvbf.recommendations.prompt import OUTPUT_SCHEMA, build_prompt
 from tvbf.telemetry import record_handled_exception
 
 log = logging.getLogger(__name__)
@@ -100,38 +120,103 @@ cannot be read or cannot be downloaded has nothing more to give.
 
 
 class BatchOperations(Protocol):
-    """The five operations of `llm.batch.OpenAICompatBatchClient` this module uses."""
+    """The five operations a batch client offers (NEU-3017 §5, N2).
 
-    async def upload(self, requests: Sequence[BatchRequest]) -> str: ...
+    `OpenAICompatBatchClient` and `AnthropicBatchClient` both satisfy it. `stage`
+    returns a handle: DeepInfra's holds the uploaded file's id, Anthropic's the
+    requests themselves. `delete` takes the batch id and the file ids the row
+    recorded; each provider uses the half it needs.
+    """
 
-    async def create(self, input_file_id: str) -> BatchState: ...
+    async def stage(self, requests: Sequence[BatchRequest]) -> StagedBatch: ...
+
+    async def create(self, staged: StagedBatch) -> BatchState: ...
 
     async def state(self, batch_id: str) -> BatchState: ...
 
     async def download(self, state: BatchState) -> dict[str, LLMResponse | LLMError]: ...
 
-    async def delete_files(self, file_ids: Iterable[str]) -> None: ...
+    async def delete(self, batch_id: str | None, file_ids: Iterable[str]) -> None: ...
 
 
-ClientFactory = Callable[[str], AbstractAsyncContextManager[BatchOperations]]
-"""Builds a batch client for one model. The model matters only to `upload`, whose
-request lines name it; collect builds its client with the batch row's model."""
+ClientFactory = Callable[[str, str], AbstractAsyncContextManager[BatchOperations]]
+"""Builds a batch client for one provider and one model. Submit asks for the
+setting's provider; collect asks for the batch row's provider and model."""
+
+
+class BatchSweeper(Protocol):
+    """What the sweep needs (§7): one page of the workspace's batches, and the delete."""
+
+    async def list_batches(self) -> list[BatchState]: ...
+
+    async def delete(self, batch_id: str | None, file_ids: Iterable[str]) -> None: ...
+
+
+SweeperFactory = Callable[[], AbstractAsyncContextManager[BatchSweeper]]
+
+SWEEP_LIMIT = 3
+"""More unrecorded batches than this and the sweep touches none (§7, step 3).
+
+A guard against a key from a workspace tvbf does not have to itself, in the
+manner of the tombstone floor: a submit leaves at most one unrecorded batch a
+week, so four at once says the batches are someone else's.
+"""
 
 
 def client_factory(settings: Settings) -> ClientFactory:
-    """The real factory: DeepInfra, on the shared `deepinfra` budget row.
+    """The real factory: a batch client for `provider`, on that provider's budget row.
 
-    Built as the pass's `_client` builds the chat client, with the same two rate
-    settings, so both clients hold one `get_rate_limiter` entry and one lease.
+    Built as `synchronous.client` builds the chat client, with the same two rate
+    settings, so both clients of a provider hold one `get_rate_limiter` entry.
+    A provider with no key (a batch row from before a switch, with the old key
+    removed) raises `LLMRequestFailed`, which collect handles as an unreadable
+    batch or a failed delete (§3).
     """
 
-    def build(model: str) -> OpenAICompatBatchClient:
-        return OpenAICompatBatchClient(
-            provider=DEEPINFRA,
-            api_key=settings.deepinfra_api_key,
-            model=model,
-            rate_calls=settings.deepinfra_rate_limit_requests,
-            rate_window=settings.deepinfra_rate_limit_window_seconds,
+    def build(provider: str, model: str) -> AnthropicBatchClient | OpenAICompatBatchClient:
+        if provider == ANTHROPIC:
+            if not settings.anthropic_api_key:
+                raise LLMRequestFailed("ANTHROPIC_API_KEY is not set: this batch cannot be reached")
+            return AnthropicBatchClient(
+                api_key=settings.anthropic_api_key,
+                model=model,
+                output_schema=OUTPUT_SCHEMA,
+                effort=synchronous.CLAUDE_EFFORT,
+                rate_calls=settings.anthropic_rate_limit_requests,
+                rate_window=settings.anthropic_rate_limit_window_seconds,
+            )
+        if provider == DEEPINFRA:
+            if not settings.deepinfra_api_key:
+                raise LLMRequestFailed("DEEPINFRA_API_KEY is not set: this batch cannot be reached")
+            return OpenAICompatBatchClient(
+                provider=DEEPINFRA,
+                api_key=settings.deepinfra_api_key,
+                model=model,
+                rate_calls=settings.deepinfra_rate_limit_requests,
+                rate_window=settings.deepinfra_rate_limit_window_seconds,
+            )
+        raise LLMRequestFailed(f"no batch client for the provider {provider!r}")
+
+    return build
+
+
+def sweeper_factory(settings: Settings) -> SweeperFactory | None:
+    """The real sweeper, or `None` when `ANTHROPIC_BATCH_SWEEP` is off (§7).
+
+    On whatever the current provider is, so it still runs after a switch back.
+    The model only names what a client would ask, and a sweeper asks nothing.
+    """
+    if not settings.anthropic_batch_sweep:
+        return None
+
+    def build() -> AnthropicBatchClient:
+        return AnthropicBatchClient(
+            api_key=settings.anthropic_api_key,
+            model=batches.ADOPTED,
+            output_schema=OUTPUT_SCHEMA,
+            effort=synchronous.CLAUDE_EFFORT,
+            rate_calls=settings.anthropic_rate_limit_requests,
+            rate_window=settings.anthropic_rate_limit_window_seconds,
         )
 
     return build
@@ -160,20 +245,26 @@ def _now() -> datetime:
 async def _abandon(make_client: ClientFactory, batch: RecommendationBatch) -> bool:
     """Close a submit that produced no batch: §5.3's steps 1 to 3. True if a delete failed.
 
-    The input file is deleted if one was uploaded. If that delete fails, the row
-    is left with files to delete, and collect retries it (§6.5).
+    What reached the provider is deleted: the input file if one was uploaded, and
+    the batch if a create answered (NEU-3017 §5) before the commit that would have
+    recorded it failed. If that delete fails, the row keeps both ids and no
+    `files_deleted_at`, so it has something to delete, and collect retries it
+    (§6.5).
     """
     deleted_at: datetime | None = None
     delete_failed = False
-    if batch.input_file_id is not None:
+    if batch.input_file_id is not None or batch.provider_batch_id is not None:
+        file_ids = [batch.input_file_id] if batch.input_file_id is not None else []
         try:
-            async with make_client(batch.model) as client:
-                await client.delete_files([batch.input_file_id])
+            async with make_client(batch.provider, batch.model) as client:
+                await client.delete(batch.provider_batch_id, file_ids)
             deleted_at = _now()
         except Exception as exc:
             log.error(
-                "batch %s: its input file %s could not be deleted (%s); collect will retry",
+                "batch %s: what it left at the provider (batch %s, file %s) could not be "
+                "deleted (%s); collect will retry",
                 batch.id,
+                batch.provider_batch_id,
                 batch.input_file_id,
                 _describe(exc),
             )
@@ -185,6 +276,8 @@ async def _abandon(make_client: ClientFactory, batch: RecommendationBatch) -> bo
         if row is not None:
             row.status = batches.FAILED
             row.closed_at = _now()
+            row.input_file_id = batch.input_file_id
+            row.provider_batch_id = batch.provider_batch_id
             row.files_deleted_at = deleted_at
         await db.commit()
     return delete_failed
@@ -217,11 +310,12 @@ async def _delete_files(make_client: ClientFactory) -> bool:
             if file_id
         ]
         try:
-            async with make_client(row.model) as client:
-                await client.delete_files(file_ids)
+            # The row's provider, not the setting's (N1): a batch outlives a switch.
+            async with make_client(row.provider, row.model) as client:
+                await client.delete(row.provider_batch_id, file_ids)
         except Exception as exc:
             log.error(
-                "batch %s: its provider files could not all be deleted (%s); "
+                "batch %s: what it holds at the provider could not all be deleted (%s); "
                 "the next collect tries again",
                 row.id,
                 _describe(exc),
@@ -234,8 +328,93 @@ async def _delete_files(make_client: ClientFactory) -> bool:
             if fresh is not None:
                 fresh.files_deleted_at = _now()
             await db.commit()
-        log.info("batch %s: %d provider file(s) deleted", row.id, len(file_ids))
+        log.info(
+            "batch %s: deleted at the provider (batch %s, %d file(s))",
+            row.id,
+            row.provider_batch_id,
+            len(file_ids),
+        )
     return failed
+
+
+# --- The sweep for unrecorded batches (NEU-3017 §7) --------------------------
+
+
+async def sweep(make_sweeper: SweeperFactory | None) -> bool:
+    """Cancel, delete and adopt every batch at the provider that no row records. True if it failed.
+
+    **The caller holds the advisory lock**, so no submit is between its create and
+    its commit: a batch that is out and unrecorded here really is lost. With
+    `make_sweeper` `None` (`ANTHROPIC_BATCH_SWEEP` off) this makes no call.
+
+    More than `SWEEP_LIMIT` unrecorded touches nothing and fails the run. Each
+    adopted batch is deleted once (`delete` cancels one still in progress and
+    raises); the row it gets keeps `files_deleted_at` null until a delete
+    succeeds, which makes `outstanding` true, so collect's delete retry finishes
+    it. A failure here holds back no ping and stops nothing else in the run.
+    """
+    if make_sweeper is None:
+        return False
+    try:
+        async with make_sweeper() as sweeper:
+            listed = await sweeper.list_batches()
+            async with SessionLocal() as db:
+                recorded = await batches.recorded_provider_batch_ids(db)
+            unrecorded = [state for state in listed if state.id not in recorded]
+            if not unrecorded:
+                return False
+            if len(unrecorded) > SWEEP_LIMIT:
+                guard = UnrecordedBatches(
+                    f"{len(unrecorded)} unrecorded batches at the provider, more than the "
+                    f"{SWEEP_LIMIT} the sweep acts on: none was touched. Is ANTHROPIC_API_KEY "
+                    f"from a workspace only tvbf uses?"
+                )
+                log.error("%s", guard)
+                record_handled_exception(guard)
+                sentry_sdk.capture_exception(guard)
+                return True
+            for state in unrecorded:
+                await _adopt(sweeper, state)
+    except Exception as exc:
+        log.error("the sweep for unrecorded batches failed (%s)", _describe(exc))
+        record_handled_exception(exc)
+        return True
+    return False
+
+
+class UnrecordedBatches(Exception):
+    """The sweep found more unrecorded batches than it acts on (§7, step 3)."""
+
+
+async def _adopt(sweeper: BatchSweeper, state: BatchState) -> None:
+    """Delete one unrecorded batch once, then record it as a `failed` row."""
+    deleted_at: datetime | None = None
+    try:
+        await sweeper.delete(state.id, [])
+        deleted_at = _now()
+    except Exception as exc:
+        # An in-progress batch is cancelled and raises: the row below has the
+        # delete still to do, and collect's retry does it.
+        log.warning("unrecorded batch %s is not deleted yet (%s)", state.id, _describe(exc))
+        record_handled_exception(exc)
+    async with SessionLocal() as db:
+        row = await batches.adopt_unrecorded(
+            db,
+            provider=ANTHROPIC,
+            provider_batch_id=state.id,
+            provider_status=state.raw_status,
+            request_count=state.total,
+            deleted_at=deleted_at,
+        )
+        await db.commit()
+    log.warning(
+        "unrecorded batch %s (%s, %d request(s)) adopted as batch %s, %s",
+        state.id,
+        state.raw_status,
+        state.total,
+        row.id,
+        "deleted" if deleted_at is not None else "its delete left for collect",
+    )
 
 
 # --- Submit (§5) --------------------------------------------------------------
@@ -254,11 +433,13 @@ class SubmitResult:
     submit_failed: bool = False
     cleaned_dead: bool = False
     delete_failed: bool = False
+    sweep_failed: bool = False
+    """The sweep for unrecorded batches failed, or found more than it acts on (NEU-3017 §7)."""
 
     @property
     def ok(self) -> bool:
-        """False when the submit failed, or a delete of a provider file failed."""
-        return not (self.submit_failed or self.delete_failed)
+        """False when the submit failed, a delete at the provider failed, or the sweep did."""
+        return not (self.submit_failed or self.delete_failed or self.sweep_failed)
 
     @property
     def nobody_sent(self) -> bool:
@@ -271,10 +452,20 @@ class SubmitResult:
         return not (self.already_open or self.submit_failed) and self.sent == 0
 
 
-async def submit(*, model: str, make_client: ClientFactory) -> SubmitResult:
-    """Send this week's cohort as one batch (§5). The caller holds the advisory lock."""
+async def submit(
+    *,
+    provider: str,
+    model: str,
+    make_client: ClientFactory,
+    make_sweeper: SweeperFactory | None = None,
+) -> SubmitResult:
+    """Send this week's cohort as one batch (§5). The caller holds the advisory lock.
+
+    `provider` is `RECOMMENDATION_PROVIDER`, and the row records it (NEU-3017 N1).
+    """
     result = SubmitResult()
     result.cleaned_dead, result.delete_failed = await _clean_dead_submit(make_client)
+    result.sweep_failed = await sweep(make_sweeper)
 
     async with SessionLocal() as db:
         open_batch = await batches.find_with_status(db, batches.OPEN)
@@ -325,7 +516,7 @@ async def submit(*, model: str, make_client: ClientFactory) -> SubmitResult:
     ]
     async with SessionLocal() as db:
         batch = await batches.record_batch(
-            db, model=model, prompt_version=PROMPT_VERSION, requests=requests
+            db, provider=provider, model=model, prompt_version=PROMPT_VERSION, requests=requests
         )
         cleared = await batches.clear_left_over_payloads(db, except_batch_id=batch.id)
         await db.commit()
@@ -333,16 +524,21 @@ async def submit(*, model: str, make_client: ClientFactory) -> SubmitResult:
         log.info("cleared the payloads of %d request(s) left by earlier batches", cleared)
 
     try:
-        async with make_client(model) as client:
-            input_file_id = await client.upload(lines)
-            # On the in-memory row first, so a commit that fails below still
-            # leaves `_abandon` the id of the file it has to delete.
-            batch.input_file_id = input_file_id
-            async with SessionLocal() as db:
-                row = await db.get_one(RecommendationBatch, batch.id)
-                row.input_file_id = input_file_id
-                await db.commit()
-            state = await client.create(input_file_id)
+        async with make_client(provider, model) as client:
+            staged = await client.stage(lines)
+            if staged.input_file_id is not None:
+                # On the in-memory row first, so a commit that fails below still
+                # leaves `_abandon` the id of the file it has to delete.
+                batch.input_file_id = staged.input_file_id
+                async with SessionLocal() as db:
+                    row = await db.get_one(RecommendationBatch, batch.id)
+                    row.input_file_id = staged.input_file_id
+                    await db.commit()
+            state = await client.create(staged)
+            # The same, for the batch (NEU-3017 §5): `_abandon` must know it if the
+            # commit below fails, since at Anthropic the batch is what holds the
+            # payloads.
+            batch.provider_batch_id = state.id
             # Inside the `try`: a row that cannot be recorded `open` is a failed
             # submit (§5.3), not one left `submitting` for the next run to clean.
             async with SessionLocal() as db:
@@ -364,6 +560,8 @@ async def submit(*, model: str, make_client: ClientFactory) -> SubmitResult:
         record_handled_exception(exc)
         result.submit_failed = True
         result.delete_failed = await _abandon(make_client, batch) or result.delete_failed
+        # A create whose answer was lost may have started a batch nothing records.
+        result.sweep_failed = await sweep(make_sweeper) or result.sweep_failed
         return result
 
     result.sent = len(requests)
@@ -418,6 +616,8 @@ class CollectResult:
     gave_up: bool = False
     read_failed: bool = False
     delete_failed: bool = False
+    sweep_failed: bool = False
+    """The sweep for unrecorded batches failed, or found more than it acts on (NEU-3017 §7)."""
     model_not_found: bool = False
     left_pending: bool = False
     """A request whose reading and whose `failed` set both raised: tried again next run."""
@@ -467,6 +667,7 @@ class CollectResult:
         return not (
             self.read_failed
             or self.delete_failed
+            or self.sweep_failed
             or self.model_not_found
             or self.left_pending
             or self.left_rescuable
@@ -474,18 +675,24 @@ class CollectResult:
         )
 
 
-async def collect(*, make_client: ClientFactory, settings: Settings) -> CollectResult:
+async def collect(
+    *,
+    make_client: ClientFactory,
+    settings: Settings,
+    make_sweeper: SweeperFactory | None = None,
+) -> CollectResult:
     """Read a finished batch, write its sets, delete its files, then rescue. The caller locks.
 
     With nothing open, nothing to delete and nothing rescuable, this makes no
     provider call and writes nothing, which is what makes a second run on a
-    collected batch a no-op.
+    collected batch a no-op. With the sweep on it makes one: the list (§7).
     """
     model = settings.recommendation_model
     if not model:
         raise ValueError("RECOMMENDATION_MODEL is not set — there is no model to rescue with")
     result = CollectResult()
     result.cleaned_dead, dead_delete_failed = await _clean_dead_submit(make_client)
+    result.sweep_failed = await sweep(make_sweeper)
 
     async with SessionLocal() as db:
         open_batch = await batches.find_with_status(db, batches.OPEN)
@@ -552,7 +759,20 @@ async def _collect_batch(
     expired = _now() - batch.created_at >= GIVE_UP_AFTER
     assert batch.provider_batch_id is not None  # set in the commit that opened it
 
-    async with make_client(batch.model) as client:
+    try:
+        # The row's provider and model (NEU-3017 N1). Built inside the `try`: a
+        # provider whose key is gone raises here, and that is an unreadable batch.
+        opened = make_client(batch.provider, batch.model)
+    except Exception as exc:
+        log.error("batch %s: no client could reach it (%s)", batch.id, _describe(exc))
+        record_handled_exception(exc)
+        if expired:
+            await _give_up(batch, result)
+        else:
+            result.read_failed = True
+        return
+
+    async with opened as client:
         try:
             state = await client.state(batch.provider_batch_id)
         except Exception as exc:
@@ -856,7 +1076,7 @@ async def _rescue(settings: Settings, model: str, result: CollectResult) -> None
 
 async def _rescue_unstored(
     db: AsyncSession,
-    chat: OpenAICompatClient,
+    chat: ChatClient,
     request: RecommendationBatchRequest,
     model: str,
     called: set[UUID],
@@ -893,7 +1113,7 @@ async def _rescue_unstored(
 
 async def _retry_stored(
     db: AsyncSession,
-    chat: OpenAICompatClient,
+    chat: ChatClient,
     request: RecommendationBatchRequest,
     model: str,
     called: set[UUID],
