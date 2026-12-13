@@ -75,7 +75,7 @@ zero to three anchors.
 | D5 | A **separate per-user read**, `GET /me/recommendations/{show_id}`, `private, no-store`. | A field on `GET /shows/{id}` (§6.1). |
 | D6 | Only **the twelve on the grid** count. Ranks 13–25, and any show the read-time filters remove, get no line. | Any row of the current set (§6.2). |
 | D7 | `200` in both cases (`recommended: true/false`). `404` only for an unknown show id. | `404` for "not recommended" (§6.3). |
-| D8 | A recommended show with no surviving anchors reads **"Recommended for you"**. That includes every set written before this ships. | Rendering nothing until the next batch (§8). |
+| D8 | A recommended show with no surviving anchors reads **"Recommended for you"**, the header alone (§7). That includes every set written before this ships. | Rendering nothing until the next batch (§8). |
 | D9 | `PROMPT_VERSION` goes from `"5"` to `"6"`. The cohort regenerates in the next Monday batch. | Shipping without a bump, which re-runs nobody. |
 
 ### 2.1 Why not serve `reason`
@@ -319,16 +319,21 @@ disappears without a reload. No new invalidation is needed.
 
 **Component.** `RecommendationReason` (`src/components/RecommendationReason.tsx`),
 rendered in `ShowDetailPage` **directly above `<WhereToWatch />`**, after
-"Your rating". It's one line of small muted text, with no heading and no
-section chrome:
+"Your rating". It's small text with no section chrome: a bold **Recommended
+for you** header at body size, with a thumbs-up icon to its left, and under it,
+when there are anchors, one muted line:
 
 | Response | Renders |
 |---|---|
 | pending, error, or `recommended: false` | nothing |
-| `recommended: true`, `because: []` | Recommended for you |
-| `recommended: true`, 1 anchor | Because you liked **X** |
-| 2 anchors | Because you liked **X** and **Y** |
-| 3 anchors | Because you liked **X**, **Y** and **Z** |
+| `recommended: true`, `because: []` | the header alone |
+| `recommended: true`, 1 anchor | the header, then Because you liked **X** |
+| 2 anchors | the header, then Because you liked **X** and **Y** |
+| 3 anchors | the header, then Because you liked **X**, **Y** and **Z** |
+
+The header was added after the first deploy, at the owner's request
+(2026-12-13); before it, the no-anchor case was the muted line "Recommended for
+you" and the anchored case was the reason line alone.
 
 Each name is a `Link` to `/shows/{id}`. The list has no Oxford comma, to match
 the wording the user asked for. The join is a small pure helper

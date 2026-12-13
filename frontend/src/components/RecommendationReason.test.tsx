@@ -28,8 +28,12 @@ function answer(because: ShowRef[], recommended = true): Reason {
   return { recommended, because };
 }
 
-function line(): HTMLElement | null {
+function block(): HTMLElement | null {
   return document.querySelector("[data-recommendation-reason]");
+}
+
+function line(): HTMLElement | null {
+  return document.querySelector("[data-recommendation-because]");
 }
 
 describe("RecommendationReason", () => {
@@ -38,7 +42,7 @@ describe("RecommendationReason", () => {
     renderWithProviders(<RecommendationReason showId={SHOW_ID} />);
 
     await waitFor(() => expect(request.called()).toBe(true));
-    expect(line()).toBeNull();
+    expect(block()).toBeNull();
   });
 
   it("renders nothing while pending, or when the request fails", async () => {
@@ -47,21 +51,31 @@ describe("RecommendationReason", () => {
       return HttpResponse.json(answer([]));
     });
     const { unmount } = renderWithProviders(<RecommendationReason showId={SHOW_ID} />);
-    expect(line()).toBeNull();
+    expect(block()).toBeNull();
     unmount();
 
     const failed = serve(() => HttpResponse.json({ detail: "boom" }, { status: 500 }));
     renderWithProviders(<RecommendationReason showId={SHOW_ID} />);
     await waitFor(() => expect(failed.called()).toBe(true));
-    expect(line()).toBeNull();
+    expect(block()).toBeNull();
   });
 
-  it("says 'Recommended for you' when the recommendation has no anchors", async () => {
+  it("shows the header alone when the recommendation has no anchors", async () => {
     serve(() => HttpResponse.json(answer([])));
     renderWithProviders(<RecommendationReason showId={SHOW_ID} />);
 
-    expect(await screen.findByText("Recommended for you")).toBeInTheDocument();
+    const header = await screen.findByText("Recommended for you");
+    expect(header.querySelector("svg")).not.toBeNull();
+    expect(line()).toBeNull();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("puts the header above the 'Because you liked' line", async () => {
+    serve(() => HttpResponse.json(answer([ref(1, "Line of Duty")])));
+    renderWithProviders(<RecommendationReason showId={SHOW_ID} />);
+
+    await screen.findByRole("link", { name: "Line of Duty" });
+    expect(block()).toHaveTextContent(/^Recommended for youBecause you liked Line of Duty$/);
   });
 
   it("names one anchor as a link to its show page", async () => {
