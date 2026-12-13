@@ -15,6 +15,7 @@ import type {
   MyShowsSort,
   PopularWithFriends,
   PreferencesPatch,
+  RecommendationReason,
   RecommendationsResponse,
   SeasonProgress,
   ShowDetail,
@@ -636,6 +637,24 @@ export function useRecommendations() {
     queryKey: ["me-recommendations"],
     queryFn: fetchRecommendations,
     staleTime: 0,
+  });
+}
+
+/** `GET /me/recommendations/{show_id}` — whether this show is on the viewer's
+ * Recommended for you grid, and the shows it is attributed to (NEU-3033).
+ *
+ * The key starts with `"me-recommendations"` on purpose: React Query
+ * invalidates by prefix, so every mutation that already refreshes the grid
+ * (the never-recommend convention in `frontend.md`) refreshes this too, and
+ * adding the show to My Shows from its own page removes the line without a
+ * reload. `staleTime: 0` for `useRecommendations`'s reason: `no-store`,
+ * per-user, replaced weekly. */
+export function useRecommendationReason(showId: number) {
+  return useQuery<RecommendationReason>({
+    queryKey: ["me-recommendations", "reason", showId],
+    queryFn: () => apiFetch<RecommendationReason>(`/me/recommendations/${showId}`),
+    staleTime: 0,
+    enabled: Number.isFinite(showId) && showId > 0,
   });
 }
 

@@ -12,6 +12,7 @@ from sqlalchemy import (  # noqa: I001
     Integer,
     Numeric,
     PrimaryKeyConstraint,
+    SmallInteger,
     Text,
     UniqueConstraint,
     desc,
@@ -727,6 +728,54 @@ class UserRecommendation(Base):
 
     Diagnostic, like `matched_via`: `GET /me/recommendations` does not serve it.
     """
+
+
+class UserRecommendationAnchor(Base):
+    """One show the viewer liked that a recommendation is attributed to (NEU-3033).
+
+    The model names up to three titles from the payload's `liked` rows as the
+    reason for each pick (`prompt.Suggestion.because`). Each is checked against
+    the user's own strong LIKED shows before it is stored
+    (`recommendations/anchors.py`), so the show page can say "Because you liked
+    X, Y and Z" without saying anything false about the viewer. Unlike `reason`,
+    which is unchecked prose and never served, these rows are served.
+
+    A table rather than an `int[]` column on `user_recommendation`, because an
+    array cannot be a foreign key: `orphan_retire` deletes `catalog.show` rows,
+    and a stored id would then point at nothing. Written once, in `write_set`'s
+    transaction, and never updated, like the rest of a set.
+
+    `position` is the model's order, 1 to 3. The `show_id` index is for the
+    cascade, not for reads, for `ix_user_recommendation_show_id`'s reason.
+    Every constraint is named because `create_all` and Alembic must agree.
+    """
+
+    __tablename__ = "user_recommendation_anchor"
+    __table_args__ = (
+        PrimaryKeyConstraint("recommendation_id", "position", name="pk_user_recommendation_anchor"),
+        CheckConstraint("position BETWEEN 1 AND 3", name="ck_user_recommendation_anchor_position"),
+        UniqueConstraint("recommendation_id", "show_id", name="uq_user_recommendation_anchor_show"),
+        Index("ix_user_recommendation_anchor_show_id", "show_id"),
+        {"schema": "app"},
+    )
+
+    recommendation_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(
+            "app.user_recommendation.id",
+            ondelete="CASCADE",
+            name="fk_user_recommendation_anchor_recommendation",
+        ),
+        nullable=False,
+    )
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    show_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "catalog.show.id", ondelete="CASCADE", name="fk_user_recommendation_anchor_show"
+        ),
+        nullable=False,
+    )
 
 
 class UserRecommendationDismissal(Base):

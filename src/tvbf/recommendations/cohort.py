@@ -105,7 +105,7 @@ from tvbf.llm.types import (
     LLMResponseInvalid,
     StagedBatch,
 )
-from tvbf.recommendations import answer, exclusion, synchronous
+from tvbf.recommendations import anchors, answer, exclusion, synchronous
 from tvbf.recommendations.payload import PROMPT_VERSION, TastePayload, build_payload
 from tvbf.recommendations.prompt import OUTPUT_SCHEMA, build_prompt
 from tvbf.telemetry import record_handled_exception
@@ -957,8 +957,13 @@ async def _settle(
         return 0
 
     excluded = await exclusion.load_show_ids_never_to_recommend(db, user_id=request.user_id)
+    # Loaded now rather than at submit, on B11's terms: a show unrated since the
+    # payload was built must not become an anchor (NEU-3033).
+    candidates = await anchors.load_candidates(db, user_id=request.user_id)
     try:
-        attempt = await answer.read_response(db, line, excluded_show_ids=excluded)
+        attempt = await answer.read_response(
+            db, line, excluded_show_ids=excluded, anchor_candidates=candidates
+        )
     except LLMResponseInvalid:
         # The body is JSON but not the output contract: nothing parsed to write.
         request.state = batches.UNBELIEVABLE

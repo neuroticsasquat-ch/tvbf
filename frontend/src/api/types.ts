@@ -178,6 +178,7 @@ export type EpisodeRating = Schemas["EpisodeRatingOut"];
  * diagnostic, so do not add it back on the strength of finding it in the database. */
 export type Recommendation = Schemas["RecommendationOut"];
 export type RecommendationsResponse = Schemas["RecommendationsOut"];
+export type RecommendationReason = Schemas["RecommendationReasonOut"];
 
 // --- The viewer's library --------------------------------------------------------------------
 

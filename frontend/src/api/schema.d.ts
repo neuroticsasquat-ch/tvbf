@@ -1300,6 +1300,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/recommendations/{show_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Recommendation Reason
+     * @description Whether this show is on the viewer's grid, and why (NEU-3033).
+     *
+     *     The show page's "Because you liked X, Y and Z" line. `200` whether or not
+     *     the show is recommended, because "not recommended" is the answer for almost
+     *     every show page and the grid's route answers an empty list on the same
+     *     terms. `404` only for a show id no `catalog.show` row has.
+     *
+     *     `private, no-store`: the answer changes with every My Shows, rating, watch
+     *     and dismiss mutation, none of which can invalidate a browser cache.
+     */
+    get: operations["get_recommendation_reason_me_recommendations__show_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/me/recommendations/{show_id}/dismiss": {
     parameters: {
       query?: never;
@@ -3129,6 +3157,25 @@ export interface components {
       my_rating: number | null;
       /** Rank */
       rank: number;
+    };
+    /**
+     * RecommendationReasonOut
+     * @description The `GET /me/recommendations/{show_id}` body (NEU-3033).
+     *
+     *     `recommended` is whether the show is on the viewer's grid right now: the same
+     *     twelve `GET /me/recommendations` serves. `because` is the shows the model
+     *     attributed it to, each checked against the viewer's history, in the model's
+     *     order; empty when the show is not recommended, and possibly empty when it is,
+     *     which the show page renders as "Recommended for you".
+     */
+    RecommendationReasonOut: {
+      /** Recommended */
+      recommended: boolean;
+      /**
+       * Because
+       * @default []
+       */
+      because: components["schemas"]["ShowRef"][];
     };
     /**
      * RecommendationsOut
@@ -5870,6 +5917,37 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RecommendationsOut"];
+        };
+      };
+    };
+  };
+  get_recommendation_reason_me_recommendations__show_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        show_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RecommendationReasonOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

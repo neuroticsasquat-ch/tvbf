@@ -82,7 +82,7 @@ INSTRUCTION = (
     "you can avoid them.\n"
     "Reply with a json object of the form "
     '{"recommendations": [{"title": "...", "release_year": 1234, '
-    '"reason": "one sentence"}]} and nothing else. Give exactly '
+    '"reason": "one sentence", "because": ["..."]}]} and nothing else. Give exactly '
     f"{RECOMMENDATION_COUNT} recommendations, best first. "
     '"title" is the series title as it is best known in English and nothing '
     "else: no commentary, no comparison with another series, no alternative "
@@ -91,6 +91,10 @@ INSTRUCTION = (
     "plain sentence saying why this person in particular would like it — prose "
     'only, no markup. Every explanation belongs in "reason": a title carrying '
     "one cannot be looked up, and that recommendation is discarded. "
+    '"because" lists one to three series that best explain this recommendation, '
+    'each copied exactly as written from the "title" column of a "liked" row '
+    'whose "stars" is 3.5 or more or whose "pct" is 50 or more — never a series '
+    "from another group and never one the user message does not name. "
     'Every series named anywhere in the user message — in "liked", in '
     '"not_liked", in "interested" or in "exclude" — is one this person must not '
     "be recommended, so none of them may appear in your answer. "
@@ -134,6 +138,12 @@ comment and give the next best one you have not used"), and states the
 consequence for the person rather than for the parser, because "discarded" is
 not a cost the model has any reason to weigh and "they see nothing" is.
 
+**`because` is version 6** (NEU-3033): the liked titles each pick is
+attributed to, which the show page names as "Because you liked X, Y and Z" once
+`recommendations/anchors.py` has checked them. The clause states the same
+strength rule `anchors.is_strong` applies, so that few offered titles are
+dropped by it.
+
 **Which is also why `exclude` exists at all** (`payload.EXCLUDE_COLUMNS`). Under
 versions 1 and 2 the ban covered shows the payload never mentioned — the
 INTERESTED cap's overflow, a show carrying only an episode rating — so the model
@@ -154,6 +164,14 @@ class Suggestion:
     title: str
     release_year: int
     reason: str
+    because: tuple[str, ...] = ()
+    """The liked titles the model attributes this pick to, unchecked (NEU-3033).
+
+    Read leniently: anything malformed reads as `()`, and a recommendation is
+    never dropped over it. Anchors decorate a recommendation, and a bad list must
+    not cost the user the recommendation. `recommendations/anchors.py` decides
+    which of these become stored anchors.
+    """
 
 
 def build_prompt(payload_json: str) -> Prompt:
@@ -178,8 +196,9 @@ OUTPUT_SCHEMA: dict[str, Any] = {
                     "title": {"type": "string"},
                     "release_year": {"type": "integer"},
                     "reason": {"type": "string"},
+                    "because": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["title", "release_year", "reason"],
+                "required": ["title", "release_year", "reason", "because"],
                 "additionalProperties": False,
             },
         }
@@ -194,6 +213,8 @@ Claude has no JSON mode, so its request carries this as a structured-output
 format (`output_config.format`, NEU-3016); the DeepInfra request does not send
 it. It cannot fix the count at `RECOMMENDATION_COUNT` — the provider supports
 no `minItems` above 1 — so the instruction asks for the count, as it always has.
+`because` is required so that the key is always present; its cap of three is
+`anchors.MAX_ANCHORS`, in code, for the same reason.
 """
 
 
@@ -234,7 +255,16 @@ def _suggestion(entry: Any) -> Suggestion | None:
     # year 1. Nothing sane sends one; the check costs a clause.
     if title is None or reason is None or not isinstance(year, int) or isinstance(year, bool):
         return None
-    return Suggestion(title=title, release_year=year, reason=reason)
+    return Suggestion(
+        title=title, release_year=year, reason=reason, because=_because(entry.get("because"))
+    )
+
+
+def _because(value: Any) -> tuple[str, ...]:
+    """The offered anchor titles, or `()`: never a reason to drop the recommendation."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(text for text in (_text(item) for item in value) if text is not None)
 
 
 def _text(value: Any) -> str | None:

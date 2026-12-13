@@ -36,6 +36,11 @@ export const handlers = [
   // the section distinguishes "nothing to show" from "the request failed" by
   // status code (NEU-1112 contract §3).
   http.get(`${base}/me/recommendations`, () => HttpResponse.json({ recommendations: [] })),
+  // Almost every show page's answer: not on the grid, a 200 and never a 404
+  // (NEU-3033 §6.3).
+  http.get(`${base}/me/recommendations/:showId`, () =>
+    HttpResponse.json({ recommended: false, because: [] }),
+  ),
   // An empty snapshot is a 200 with a null `captured_at` — the same body a
   // stale one gives, so nothing downstream can tell them apart (NEU-1056
   // contract §3). Tests that want the tab populated serve their own rows.

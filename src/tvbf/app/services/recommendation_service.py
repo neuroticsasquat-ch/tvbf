@@ -22,9 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.errors import NotFound
 from tvbf.app.repos import recommendation_dismissal_repo, recommendation_repo, show_repo
-from tvbf.app.schemas import RecommendationOut, RecommendationsOut
+from tvbf.app.schemas import RecommendationOut, RecommendationReasonOut, RecommendationsOut
 from tvbf.app.services.my_shows_service import build_show_summary_from_refs
 from tvbf.catalog.browse_queries import hydrate_show_refs
+from tvbf.catalog.schemas import build_show_ref
 
 DISPLAY_LIMIT = 12
 """Project spec §11: twelve cards, out of the twenty-five the model is asked for."""
@@ -71,6 +72,37 @@ async def list_recommendations(db: AsyncSession, *, user_id: UUID) -> Recommenda
             )
             for rec, show in rows
         ]
+    )
+
+
+async def reason_for_show(
+    db: AsyncSession, *, user_id: UUID, show_id: int
+) -> RecommendationReasonOut:
+    """Whether `show_id` is on the viewer's grid, and the shows it is attributed to (NEU-3033).
+
+    **The grid's own read and slice**, not a narrower query: the answer must
+    match the twelve cards exactly, read-time filters and the cap included, so a
+    show page never says "Recommended for you" about a show the grid does not
+    show. Rank 13 and beyond answers `recommended: false`, and a dismissal or a
+    My Shows add promotes the next show on the next read, as the grid does.
+
+    `NotFound` only for a show id with no `catalog.show` row: "not recommended"
+    is the answer for almost every show page, not an error. The existence check
+    runs only off the grid, so a recommended show costs two queries.
+    """
+    rows = (await recommendation_repo.list_current_recommendations(db, user_id=user_id))[
+        :DISPLAY_LIMIT
+    ]
+    rec = next((rec for rec, show in rows if show.id == show_id), None)
+    if rec is None:
+        if await show_repo.get_by_id(db, show_id) is None:
+            raise NotFound()
+        return RecommendationReasonOut(recommended=False)
+    anchor_shows = await recommendation_repo.list_anchors(
+        db, recommendation_id=rec.id, user_id=user_id
+    )
+    return RecommendationReasonOut(
+        recommended=True, because=[build_show_ref(show) for show in anchor_shows]
     )
 
 

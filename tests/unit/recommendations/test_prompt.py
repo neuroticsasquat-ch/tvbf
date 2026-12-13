@@ -73,7 +73,15 @@ class TestTheInstruction:
         """CLAUDE.md's rule: the constant versions the whole request/response
         contract and moves in the same commit as the prose, or the change is
         never evaluated against a real user (§9.1)."""
-        assert PROMPT_VERSION == "5"
+        assert PROMPT_VERSION == "6"
+
+    def test_it_asks_for_anchors_from_strong_liked_rows_only(self):
+        """NEU-3033: the clause states `anchors.is_strong`'s rule, so few offered
+        titles are dropped by it, and keeps the copy-exactly instruction the
+        match depends on."""
+        assert '"because": ["..."]' in INSTRUCTION
+        assert 'copied exactly as written from the "title" column of a "liked" row' in INSTRUCTION
+        assert '"stars" is 3.5 or more or whose "pct" is 50 or more' in INSTRUCTION
 
     def test_the_exclusion_rule_names_every_group_it_covers(self):
         """Including `exclude`, which is the group that made the rule followable:
@@ -184,6 +192,44 @@ class TestParsingTheOutputContract:
         with pytest.raises(LLMResponseInvalid):
             parse_suggestions({"recommendations": {"title": "Dark"}})
 
+    def test_because_is_read_in_order_and_stripped(self):
+        suggestions, _ = parse_suggestions(
+            _response(_entry(because=[" Line of Duty ", "Happy Valley"]))
+        )
+
+        assert suggestions[0].because == ("Line of Duty", "Happy Valley")
+
+    @pytest.mark.parametrize(
+        ("because", "expected"),
+        [
+            pytest.param(None, (), id="missing"),
+            pytest.param("Line of Duty", (), id="a string, not a list"),
+            pytest.param({"title": "Line of Duty"}, (), id="an object"),
+            pytest.param(["Line of Duty", 3, None, ["x"]], ("Line of Duty",), id="non-strings"),
+            pytest.param(["", "  ", "Happy Valley"], ("Happy Valley",), id="blanks"),
+        ],
+    )
+    def test_a_bad_because_never_drops_the_recommendation(self, because, expected):
+        """NEU-3033 §4: anchors decorate a recommendation, so a malformed list
+        reads as what survives of it, and the entry is always kept."""
+        entry = _entry() if because is None else _entry(because=because)
+
+        suggestions, dropped = parse_suggestions(_response(entry))
+
+        assert dropped == []
+        assert suggestions[0].because == expected
+
+    @pytest.mark.parametrize("name", [recorded.CLEAN, recorded.OBSCURE])
+    def test_a_recording_from_before_version_6_parses_with_no_anchors(self, name):
+        """The recordings predate `because` and are not retaken (spec §9): they
+        must still parse in full, with every suggestion unanchored."""
+        suggestions, dropped = parse_suggestions(
+            {"recommendations": recorded.recommendations(name)}
+        )
+
+        assert dropped == []
+        assert suggestions and all(s.because == () for s in suggestions)
+
     def test_an_empty_list_is_a_believable_answer_with_nothing_in_it(self):
         """Distinct from the case above: the model honoured the shape and
         recommended nothing, which the pass records as `no_matches` rather than
@@ -202,14 +248,19 @@ class TestTheOutputSchema:
 
     def test_each_entry_requires_exactly_the_fields_the_parser_keeps_it_for(self):
         """Asked of the parser rather than restated: an entry holding only the
-        schema's required fields is kept, and one missing any of them is dropped."""
+        schema's required fields is kept, and one missing any of them is dropped
+        — except `because`, which the schema requires so the key is always sent
+        and the parser reads leniently so it never costs a recommendation
+        (NEU-3033)."""
         item = OUTPUT_SCHEMA["properties"]["recommendations"]["items"]
         assert set(item["properties"]) == set(item["required"])
-        full = {field: _entry()[field] for field in item["required"]}
-        assert parse_suggestions(_response(full)) == ([Suggestion(**full)], [])
+        full = {field: _entry(because=["Dark"])[field] for field in item["required"]}
+        expected = Suggestion(**{**full, "because": ("Dark",)})
+        assert parse_suggestions(_response(full)) == ([expected], [])
         for field in item["required"]:
             partial = {k: v for k, v in full.items() if k != field}
-            assert parse_suggestions(_response(partial))[0] == [], field
+            kept = parse_suggestions(_response(partial))[0]
+            assert kept == ([] if field != "because" else [Suggestion(**{**partial})]), field
 
     def test_it_admits_nothing_beyond_the_contract(self):
         item = OUTPUT_SCHEMA["properties"]["recommendations"]["items"]

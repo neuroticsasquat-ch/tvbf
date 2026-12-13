@@ -28,6 +28,7 @@ from tvbf.app.schemas import (
     MeUpdateRequest,
     MyShowEntry,
     MyShowsSort,
+    RecommendationReasonOut,
     RecommendationsOut,
     SeasonProgress,
     SessionSummary,
@@ -606,6 +607,30 @@ async def list_my_recommendations(
     """
     response.headers["Cache-Control"] = "no-store"
     return await recommendation_service.list_recommendations(db, user_id=user.id)
+
+
+@router.get("/me/recommendations/{show_id}", response_model=RecommendationReasonOut)
+async def get_recommendation_reason(
+    show_id: Annotated[int, Path()],
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> RecommendationReasonOut:
+    """Whether this show is on the viewer's grid, and why (NEU-3033).
+
+    The show page's "Because you liked X, Y and Z" line. `200` whether or not
+    the show is recommended, because "not recommended" is the answer for almost
+    every show page and the grid's route answers an empty list on the same
+    terms. `404` only for a show id no `catalog.show` row has.
+
+    `private, no-store`: the answer changes with every My Shows, rating, watch
+    and dismiss mutation, none of which can invalidate a browser cache.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await recommendation_service.reason_for_show(db, user_id=user.id, show_id=show_id)
+    except NotFound as err:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found") from err
 
 
 @router.post(

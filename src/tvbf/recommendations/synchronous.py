@@ -159,7 +159,12 @@ async def attempt(
     is the second and last, and its answer is not judged for believability.
     """
     response = await chat.complete_json(prompt)
-    return await answer.read_response(db, response, excluded_show_ids=payload.excluded_show_ids)
+    return await answer.read_response(
+        db,
+        response,
+        excluded_show_ids=payload.excluded_show_ids,
+        anchor_candidates=payload.anchor_candidates,
+    )
 
 
 async def ask(chat: ChatClient, db: AsyncSession, payload: TastePayload) -> answer.Attempt:

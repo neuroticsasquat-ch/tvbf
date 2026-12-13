@@ -198,7 +198,7 @@ header, per-user fields and status codes.
   `/me/upcoming/seasons`, `/me/upcoming/shows`, `GET /me/shows/{id}/episodes/watched`,
   `GET /me/shows/{id}/seasons/progress`, `POST/DELETE /me/episodes/{id}/watched`,
   `POST/DELETE /me/shows/{id}/season/{n}/watched`, `POST/DELETE /me/shows/{id}/watched`,
-  `GET /me/recommendations`, `POST /me/recommendations/{show_id}/dismiss`.
+  `GET /me/recommendations`, `GET /me/recommendations/{show_id}` (NEU-3033), `POST /me/recommendations/{show_id}/dismiss`.
 - **Reports** — `get_current_user` + `require_csrf`: `POST /reports` (NEU-1162). Always `204` once the
   row is committed, then best-effort Linear issue + maintainer email; 400 `cannot_report_self`, 404
   `reported_user_not_found`, 429 `rate_limited` at 5 per 24h per reporter. No verified-email gate.
@@ -265,7 +265,9 @@ migration-era history. Read it before adding a table or writing a migration.
 - `app` — user / auth / tracking / social data: `user`, `session`, `auth_token`, `login_attempt`,
   `auth_attempt`, `invite`, `user_show_watch`, `user_episode_watch`, `user_show_rating`,
   `user_episode_rating`, `connection`, `connection_request_log`, `activity_event`,
-  `user_recommendation_set`, `user_recommendation`, `user_recommendation_dismissal`,
+  `user_recommendation_set`, `user_recommendation`, `user_recommendation_anchor` (NEU-3033 —
+  up to three checked shows a recommendation is attributed to, served by `GET
+  /me/recommendations/{show_id}`), `user_recommendation_dismissal`,
   `recommendation_batch` / `recommendation_batch_request` (NEU-2562 — one weekly cohort sent as one
   provider batch and one user's request in it; every provider file id is recorded so collect can
   delete it, and since NEU-3017 the provider it went to (`provider`, so a batch outlives a switch;
@@ -281,7 +283,7 @@ migration-era history. Read it before adding a table or writing a migration.
   `show_candidate`, `show_match`, `show_resolution`, ...). Not part of the running app; kept for re-runs
   and auditing.
 
-Cross-schema foreign keys are intentional and used, and since NEU-1046 they point at **`catalog`**, not `tvmaze`: `app.user_show_watch.show_id`, `app.user_show_rating.show_id`, `app.user_recommendation.show_id` (NEU-1106) and `import_ne.show_resolution.show_id` reference `catalog.show.id`; `app.user_episode_watch.episode_id` and `app.user_episode_rating.episode_id` reference `catalog.episode.id`. All with full referential integrity, and each `ON DELETE` behaviour carried across verbatim — the `app` ones all CASCADE, the `import_ne` one is NO ACTION. That was a constraint swap and not a data migration: no `app` row's values changed, because NEU-1042 preserved TV Maze's ids as the catalog surrogates. `app.activity_event` is polymorphic with no FK at all and so had nothing to repoint, which is why the reconciliation harness counts its rows explicitly.
+Cross-schema foreign keys are intentional and used, and since NEU-1046 they point at **`catalog`**, not `tvmaze`: `app.user_show_watch.show_id`, `app.user_show_rating.show_id`, `app.user_recommendation.show_id` (NEU-1106), `app.user_recommendation_anchor.show_id` (NEU-3033) and `import_ne.show_resolution.show_id` reference `catalog.show.id`; `app.user_episode_watch.episode_id` and `app.user_episode_rating.episode_id` reference `catalog.episode.id`. All with full referential integrity, and each `ON DELETE` behaviour carried across verbatim — the `app` ones all CASCADE, the `import_ne` one is NO ACTION. That was a constraint swap and not a data migration: no `app` row's values changed, because NEU-1042 preserved TV Maze's ids as the catalog surrogates. `app.activity_event` is polymorphic with no FK at all and so had nothing to repoint, which is why the reconciliation harness counts its rows explicitly.
 
 Because `app` tables are built by `create_all` in the test suite and by Alembic in prod, every one of these constraints is **named explicitly in `app/models.py`** so the two agree. Test fixtures need `tests/fixtures/spines.py`, which since NEU-1051 holds only `without_catalog_fk(session, table)` — it stands one constraint down for a block, needed by the handful of tests that reconstruct the *pre-repoint* state the unmirrored-row reports exist to find. Its `mirror_spine` sibling went with the schema it mirrored from; tests seed `catalog` directly now.
 
@@ -405,6 +407,7 @@ src/tvbf/
     resolution.py      # the two-tier title+year -> `catalog.show` resolver: fold-exact on name, then on AKA, popularity breaking ties (NEU-1107)
     prompt.py          # the instruction, the 25-asked-for count, and the §7 output contract read back — request and response halves of one contract (NEU-1109); `OUTPUT_SCHEMA`, that contract as the JSON schema Claude is sent (NEU-3017)
     exclusion.py       # the never-recommend rule in one place: §8's four record sources plus NEU-1178's dismissal, as `show_ids_never_to_recommend` (a `Select` for the read path's anti-join) and `load_show_ids_never_to_recommend` (a `frozenset` for the payload builder) (NEU-1175, NEU-1178)
+    anchors.py         # which liked shows a recommendation may be attributed to: `is_strong`, the candidates, the one-query fold match, the cap of three (NEU-3033)
     answer.py          # the read-an-answer path the pass and collect share: `gate` (hash gate + floor), `read_response`, `write_answer`, `record_failure`, the believability thresholds (NEU-2562)
     cohort.py          # the batch: `submit`, `collect` (with its rescue, NEU-2563), `read_outstanding` and the `next_poll` grid; takes a batch-client factory keyed by `(provider, model)`, the tests' seam (NEU-2562); the row's provider, never the setting's, is asked about a batch, and `sweep` deletes and adopts a Claude batch no row records (NEU-3017)
     synchronous.py     # the synchronous side: chat client, `attempt`, the pass's `ask`, and the bounded pool both the pass and the rescue run through; `MAX_CONCURRENCY` and `CONSECUTIVE_FAILURE_LIMIT` (NEU-2563); `provider_refusal`, the one start-of-job check of `RECOMMENDATION_PROVIDER` and its key, and `CLAUDE_EFFORT` (NEU-3017)
