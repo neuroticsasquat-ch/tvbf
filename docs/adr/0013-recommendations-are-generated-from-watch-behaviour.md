@@ -1,6 +1,6 @@
 # Recommendations are generated from watch behaviour
 
-**Status:** accepted (2026-08-15)
+**Status:** accepted (2026-08-15); §2 amended 2026-12-13 (NEU-3018)
 **Context:** [ADR-0002](./0002-no-upstream-api-in-request-path.md), [ADR-0008](./0008-user-data-references-internal-ids.md), NEU-1101, and the *TVBF: Personalized Recommendations* project spec (`docs/specs/tvbf-personalized-recommendations-project-spec.md`, umbrella-relative)
 
 "Recommended for you" is produced by asking a language model what a user should watch next,
@@ -80,6 +80,32 @@ This decision is about the *axis* the provider is chosen on. It does not pin a p
 forever: swapping one OpenAI-compatible endpoint for another that scales the same way is a
 registry constant and a setting, which is precisely why the client was ported
 provider-neutral.
+
+### Amendment (NEU-3018, 2026-12-13): the provider is Anthropic
+
+Production now runs on **Anthropic, with Claude Opus 5.5**, chosen on a measurement rather
+than on tier. NEU-3016 (the paragraph in `.claude/docs/patterns-recommendations.md` that
+opens *Claude Opus 5.5 answers the weekly prompt better than the production model*) sent the
+same three real payloads, three runs each, to the DeepSeek model production ran and to three
+Claude models. The DeepSeek model stored 0 to 8 rows per run on two of the three accounts,
+because 17 to 25 of each run's 25 titles were shows the user had already seen; Opus 5.5
+stored 25 on all nine runs. The premise above, that a weaker model costs a user one
+uninteresting card, did not hold: it cost whole sets.
+
+The axis stands. Cost per user is still what is watched, and the measurement prices it: Opus
+5.5 is about **$2.18 per user per year through the batch API**, and $4.36 synchronously, about
+190 times the DeepSeek model's synchronous cost. That is measured against the **$175 a month** of Anthropic allowance left after
+sundayspin.fm over the 30 days to 2026-12-12. **The original argument applies again at about
+960 weekly users** (about 480 if the cohort ran synchronously). That figure counts every user
+as called every week. The hash gate calls only users whose history changed, so it is the
+fewest users the allowance covers, not the most. Past it the choice is again between paying
+per user and a cheaper model: Haiku 5.5 also passed, and covers about 18,000 users even
+synchronously.
+
+Anthropic's API is not OpenAI-compatible, so the swap was a second client behind the same
+protocol (NEU-3017), not a registry constant. The model id stays configuration with no
+default in code. `DEEPINFRA_API_KEY` stays set, and a rollback is `RECOMMENDATION_PROVIDER`
+and `RECOMMENDATION_MODEL` set back.
 
 ## 3. Resolution is local-only, so ADR-0002 holds without exception
 

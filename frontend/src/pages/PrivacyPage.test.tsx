@@ -14,17 +14,22 @@ describe("PrivacyPage", () => {
     expect(link).toHaveAttribute("href", "mailto:privacy@tvbingefriend.com");
   });
 
-  it("says the recommendation file is deleted at the provider once collected (NEU-2565)", () => {
+  it("names the recommendation provider and says the batch is deleted once collected (NEU-3018)", () => {
     render(
       <MemoryRouter>
         <PrivacyPage />
       </MemoryRouter>,
     );
+    expect(screen.getByRole("link", { name: "Anthropic" })).toHaveAttribute(
+      "href",
+      "https://www.anthropic.com",
+    );
+    expect(screen.queryByText(/DeepInfra/)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/The Service then deletes the file and its answers at the provider\./),
+      screen.getByText(/The Service\s+then deletes the batch at the provider\./),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/rests on the provider's disk until the Service collects/),
+      screen.getByText(/rest at the provider until the Service collects the answers/),
     ).toBeInTheDocument();
   });
 });
