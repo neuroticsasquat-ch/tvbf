@@ -19,7 +19,7 @@ JSON mode and `max_tokens` included.
 **The Claude request** carries the same two texts unchanged: `system` is
 `prompt.INSTRUCTION` and the user message is the payload's bytes. Claude has no
 `response_format` JSON mode, so `output_config.format` carries a JSON schema of
-§7's output contract (`OUTPUT_SCHEMA`). `max_tokens` is the production 8,192,
+§7's output contract (`prompt.OUTPUT_SCHEMA`). `max_tokens` is the production 8,192,
 because Claude's thinking counts against it exactly as DeepSeek's reasoning does
 (NEU-2542). Thinking is adaptive and `output_config.effort` is `medium` on all
 three models, both set explicitly because the models' defaults differ. **No
@@ -151,7 +151,12 @@ from tvbf.llm.retry import DEFAULT_RETRY_POLICY
 from tvbf.llm.types import LLMResponse, LLMResponseInvalid, Prompt
 from tvbf.recommendations.answer import Attempt, read_response
 from tvbf.recommendations.exclusion import load_show_ids_never_to_recommend
-from tvbf.recommendations.prompt import INSTRUCTION, build_prompt, parse_suggestions
+from tvbf.recommendations.prompt import (
+    INSTRUCTION,
+    OUTPUT_SCHEMA,
+    build_prompt,
+    parse_suggestions,
+)
 
 PRODUCTION = "production"
 """The DeepInfra arm's label. Its model id is never printed (see the docstring)."""
@@ -190,28 +195,6 @@ WEEKS_PER_YEAR = 52
 """One call per user per week: the weekly pass."""
 
 GROUPS = ("liked", "not_liked", "interested", "exclude")
-
-OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "recommendations": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "release_year": {"type": "integer"},
-                    "reason": {"type": "string"},
-                },
-                "required": ["title", "release_year", "reason"],
-                "additionalProperties": False,
-            },
-        }
-    },
-    "required": ["recommendations"],
-    "additionalProperties": False,
-}
-"""§7's output contract, the shape `INSTRUCTION` asks for and `parse_suggestions` reads."""
 
 
 @dataclass

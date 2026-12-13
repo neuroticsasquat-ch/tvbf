@@ -14,7 +14,9 @@ from tvbf.llm.types import LLMResponseInvalid, Prompt
 from tvbf.recommendations.payload import PROMPT_VERSION
 from tvbf.recommendations.prompt import (
     INSTRUCTION,
+    OUTPUT_SCHEMA,
     RECOMMENDATION_COUNT,
+    Suggestion,
     build_prompt,
     describe_dropped,
     parse_suggestions,
@@ -187,6 +189,32 @@ class TestParsingTheOutputContract:
         recommended nothing, which the pass records as `no_matches` rather than
         retrying."""
         assert parse_suggestions(_response()) == ([], [])
+
+
+class TestTheOutputSchema:
+    """`OUTPUT_SCHEMA` is the contract as a structured-output format for Claude
+    (NEU-3017). It must require exactly what `parse_suggestions` needs, or a
+    schema-valid answer could still be dropped entry by entry."""
+
+    def test_it_requires_the_list_parse_suggestions_reads(self):
+        assert OUTPUT_SCHEMA["required"] == ["recommendations"]
+        assert OUTPUT_SCHEMA["properties"]["recommendations"]["type"] == "array"
+
+    def test_each_entry_requires_exactly_the_fields_the_parser_keeps_it_for(self):
+        """Asked of the parser rather than restated: an entry holding only the
+        schema's required fields is kept, and one missing any of them is dropped."""
+        item = OUTPUT_SCHEMA["properties"]["recommendations"]["items"]
+        assert set(item["properties"]) == set(item["required"])
+        full = {field: _entry()[field] for field in item["required"]}
+        assert parse_suggestions(_response(full)) == ([Suggestion(**full)], [])
+        for field in item["required"]:
+            partial = {k: v for k, v in full.items() if k != field}
+            assert parse_suggestions(_response(partial))[0] == [], field
+
+    def test_it_admits_nothing_beyond_the_contract(self):
+        item = OUTPUT_SCHEMA["properties"]["recommendations"]["items"]
+        assert OUTPUT_SCHEMA["additionalProperties"] is False
+        assert item["additionalProperties"] is False
 
 
 class TestDescribingWhatWasDropped:

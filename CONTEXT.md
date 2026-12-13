@@ -254,7 +254,7 @@ That contrast is why this is **not** called matching: in this codebase matching 
 _Avoid_: matching, lookup
 
 **Batch**:
-One file of one-user requests handed to the model provider to answer within its window, at the batch price. It is the **provider's** object: it has an id, a status and files of its own, and those files hold taste payloads until they are deleted.
+One set of one-user requests handed to the model provider to answer within its window, at the batch price. It is the **provider's** object: it has an id and a status of its own, and the provider holds its taste payloads and answers until they are deleted. At one provider they sit in files beside the batch; at another they are part of the batch itself. A batch belongs to the provider it was sent to, whichever provider is in use when it is collected.
 
 A batch is not a **recommendation set** (what one user ends up with), not a run of the weekly pass, and not a **work list**. One user per request is the rule inside it, exactly as in a synchronous call: a batch changes when and at what price the model answers, never what it is asked.
 _Avoid_: job, bulk run, group call
@@ -264,6 +264,10 @@ The users one submit sends to the model: everyone the regeneration gate and the 
 
 A cohort is **finished** when every one of its requests is settled: answered by the batch, or dealt with by a **rescue**. It is not the pass's **work list**, which is every user: the cohort is the part of it that is **due** and above the floor.
 _Avoid_: batch (the provider's object), run, group
+
+**Unrecorded batch**:
+A **batch** that exists at the model provider and that we hold no record of: its create went through and the answer never reached us, or the submit that made it died before recording it. It is found by listing what the provider holds, never from our own records, and it is cancelled and deleted, not collected: nobody knows which **cohort** it was.
+_Avoid_: orphan, lost batch, stray batch
 
 **Rescue**:
 The one real-time call made for a request its **batch** did not settle: a request the batch ended without answering, or an answer that could not be believed. A rescue asks afresh, with the user's taste payload as it is that day, and it is the last call that request gets: the batch request was the first, and two is the ceiling.
