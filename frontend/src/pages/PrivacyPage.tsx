@@ -83,17 +83,17 @@ export function PrivacyPage() {
         <p>
           Weekly show recommendations are generated from your viewing history by a model provider,{" "}
           <a
-            href="https://deepinfra.com"
+            href="https://www.anthropic.com"
             target="_blank"
             rel="noreferrer noopener"
             className="underline"
           >
-            DeepInfra
+            Anthropic
           </a>
-          . Each week&apos;s recommendation requests are sent to the provider as a file. The file
-          rests on the provider&apos;s disk until the Service collects the answers: at most the
-          provider&apos;s 24-hour processing window plus the time to collect them. The Service then
-          deletes the file and its answers at the provider.
+          . Each week&apos;s recommendation requests are sent to the provider as one batch. The
+          batch and its answers rest at the provider until the Service collects the answers: at most
+          the provider&apos;s 24-hour processing window plus the time to collect them. The Service
+          then deletes the batch at the provider.
         </p>
       </section>
 
@@ -113,7 +113,7 @@ export function PrivacyPage() {
       </section>
 
       <footer>
-        <time dateTime="2026-11-28">Last updated: 2026-11-28</time>
+        <time dateTime="2026-12-13">Last updated: 2026-12-13</time>
       </footer>
     </article>
   );
