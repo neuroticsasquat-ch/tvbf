@@ -96,6 +96,7 @@ from tvbf.llm.registry import ANTHROPIC, DEEPINFRA
 from tvbf.llm.types import (
     BatchRequest,
     BatchState,
+    BatchStillEnding,
     ChatClient,
     LLMError,
     LLMModelNotFound,
@@ -259,6 +260,8 @@ async def _abandon(make_client: ClientFactory, batch: RecommendationBatch) -> bo
             async with make_client(batch.provider, batch.model) as client:
                 await client.delete(batch.provider_batch_id, file_ids)
             deleted_at = _now()
+        except BatchStillEnding:
+            _log_still_ending(batch.id, batch.provider_batch_id)
         except Exception as exc:
             log.error(
                 "batch %s: what it left at the provider (batch %s, file %s) could not be "
@@ -313,6 +316,11 @@ async def _delete_files(make_client: ClientFactory) -> bool:
             # The row's provider, not the setting's (N1): a batch outlives a switch.
             async with make_client(row.provider, row.model) as client:
                 await client.delete(row.provider_batch_id, file_ids)
+        except BatchStillEnding:
+            # Not a failure (NEU-3032): `files_deleted_at` stays null, so
+            # `outstanding` keeps the batch wait polling and the next collect deletes it.
+            _log_still_ending(row.id, row.provider_batch_id)
+            continue
         except Exception as exc:
             log.error(
                 "batch %s: what it holds at the provider could not all be deleted (%s); "
@@ -337,6 +345,15 @@ async def _delete_files(make_client: ClientFactory) -> bool:
     return failed
 
 
+def _log_still_ending(batch_id: UUID, provider_batch_id: str | None) -> None:
+    """A delete found the batch cancelled and not yet ended: INFO, not an error (NEU-3032)."""
+    log.info(
+        "batch %s: cancelled at the provider (batch %s), still ending; the next collect deletes it",
+        batch_id,
+        provider_batch_id,
+    )
+
+
 # --- The sweep for unrecorded batches (NEU-3017 §7) --------------------------
 
 
@@ -349,7 +366,7 @@ async def sweep(make_sweeper: SweeperFactory | None) -> bool:
 
     More than `SWEEP_LIMIT` unrecorded touches nothing and fails the run. Each
     adopted batch is deleted once (`delete` cancels one still in progress and
-    raises); the row it gets keeps `files_deleted_at` null until a delete
+    raises `BatchStillEnding`); the row it gets keeps `files_deleted_at` null until a delete
     succeeds, which makes `outstanding` true, so collect's delete retry finishes
     it. A failure here holds back no ping and stops nothing else in the run.
     """
@@ -392,9 +409,13 @@ async def _adopt(sweeper: BatchSweeper, state: BatchState) -> None:
     try:
         await sweeper.delete(state.id, [])
         deleted_at = _now()
-    except Exception as exc:
+    except BatchStillEnding:
         # An in-progress batch is cancelled and raises: the row below has the
-        # delete still to do, and collect's retry does it.
+        # delete still to do, and collect's retry does it. Not an error (NEU-3032).
+        log.info(
+            "unrecorded batch %s: cancelled, still ending; the next collect deletes it", state.id
+        )
+    except Exception as exc:
         log.warning("unrecorded batch %s is not deleted yet (%s)", state.id, _describe(exc))
         record_handled_exception(exc)
     async with SessionLocal() as db:
