@@ -27,6 +27,7 @@ from tvbf.llm.retry import RetryPolicy
 from tvbf.llm.types import (
     BatchRequest,
     BatchStatus,
+    BatchStillEnding,
     LLMModelNotFound,
     LLMRequestFailed,
     LLMResponse,
@@ -279,16 +280,25 @@ class TestDelete:
             {("GET", ONE): _ok(batch("in_progress")), ("POST", CANCEL): _ok(batch("canceling"))}
         )
         async with _client(wire) as client:
-            with pytest.raises(LLMRequestFailed, match="cancelled"):
+            with pytest.raises(BatchStillEnding, match="cancelled") as raised:
                 await client.delete("msgbatch_1", [])
+        assert isinstance(raised.value, LLMRequestFailed)
         assert wire.paths() == [f"GET {ONE}", f"POST {CANCEL}"]
 
     async def test_a_canceling_batch_waits(self):
         wire = Wire({("GET", ONE): _ok(batch("canceling"))})
         async with _client(wire) as client:
-            with pytest.raises(LLMRequestFailed, match="still ending"):
+            with pytest.raises(BatchStillEnding, match="still ending") as raised:
                 await client.delete("msgbatch_1", [])
+        assert isinstance(raised.value, LLMRequestFailed)
         assert len(wire.requests) == 1
+
+    async def test_a_status_not_known_is_a_failed_delete_not_one_still_ending(self):
+        wire = Wire({("GET", ONE): _ok(batch("archiving"))})
+        async with _client(wire) as client:
+            with pytest.raises(LLMRequestFailed, match="archiving") as raised:
+                await client.delete("msgbatch_1", [])
+        assert not isinstance(raised.value, BatchStillEnding)
 
     async def test_no_batch_id_is_nothing_to_delete(self):
         wire = Wire()

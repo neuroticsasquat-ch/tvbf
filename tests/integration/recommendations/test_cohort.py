@@ -55,6 +55,7 @@ from tvbf.llm.types import (
     BatchRequest,
     BatchState,
     BatchStatus,
+    BatchStillEnding,
     LLMError,
     LLMModelNotFound,
     LLMRequestFailed,
@@ -1652,7 +1653,7 @@ class TestTwoProviders:
             return original()
 
         monkeypatch.setattr(cohort, "_now", now_once_broken)
-        claude_fake.delete_raises = LLMRequestFailed("batch batch-provider is canceling")
+        claude_fake.delete_raises = LLMRequestFailed("the delete answered 500")
 
         assert await _submit(claude, claude_fake) == 1
         (batch,) = await _batches(session)
@@ -1664,6 +1665,68 @@ class TestTwoProviders:
         (batch,) = await _batches(session)
         assert batch.files_deleted_at is not None
         assert claude_fake.deleted_batches == ["batch-provider", "batch-provider"]
+
+    async def test_an_abandoned_batch_still_ending_is_no_failed_delete(
+        self, session, catalog, claude, claude_fake, monkeypatch
+    ):
+        """NEU-3032 at `_abandon`: the row keeps the delete for collect, which exits 0."""
+        await _users(session, 1)
+        original = cohort._now
+        failed = []
+
+        def now_once_broken():
+            if "create" in claude_fake.calls and not failed:
+                failed.append(True)
+                raise RuntimeError("the commit's connection dropped")
+            return original()
+
+        monkeypatch.setattr(cohort, "_now", now_once_broken)
+        claude_fake.delete_raises = BatchStillEnding("batch batch-provider is canceling")
+
+        assert await _submit(claude, claude_fake) == 1
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is None
+        assert await cohort._abandon(claude_fake.factory, batch) is False
+
+        assert await _collect(claude, claude_fake) == 0
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is None
+
+    async def test_a_batch_still_ending_is_no_failed_delete(
+        self, session, catalog, claude, claude_fake
+    ):
+        """NEU-3032: a cancel that has not finished is left for the next collect."""
+        (user,) = await _submitted(session, claude, claude_fake, 1)
+        requests = await _requests(session)
+        claude_fake.results = {str(requests[user.id].id): _answer(("Dark", 2017))}
+        claude_fake.delete_raises = BatchStillEnding("batch batch-provider is canceling")
+
+        assert await _collect(claude, claude_fake) == 0
+        (batch,) = await _batches(session)
+        assert batch.status == batches.COLLECTED and batch.files_deleted_at is None
+        assert (await cohort.read_outstanding()).outstanding is True
+
+        result = await cohort.collect(make_client=claude_fake.factory, settings=claude)
+        assert result.delete_failed is False and result.ok
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is None
+
+        claude_fake.delete_raises = None
+        assert await _collect(claude, claude_fake) == 0
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is not None
+
+    async def test_any_other_delete_failure_still_fails_collect(
+        self, session, catalog, claude, claude_fake
+    ):
+        (user,) = await _submitted(session, claude, claude_fake, 1)
+        requests = await _requests(session)
+        claude_fake.results = {str(requests[user.id].id): _answer(("Dark", 2017))}
+        claude_fake.delete_raises = LLMRequestFailed("the delete answered 500")
+
+        assert await _collect(claude, claude_fake) == 1
+        (batch,) = await _batches(session)
+        assert batch.files_deleted_at is None
 
 
 class TestTheSweep:
@@ -1691,7 +1754,7 @@ class TestTheSweep:
         self, session, claude_fake
     ):
         claude_fake.listed = [_listed("lost-1", BatchStatus.IN_PROGRESS, "in_progress")]
-        claude_fake.delete_raises = LLMRequestFailed("cancelled, and still ending")
+        claude_fake.delete_raises = BatchStillEnding("cancelled, and still ending")
 
         assert await cohort.sweep(claude_fake.sweeper) is False
 

@@ -52,6 +52,7 @@ from tvbf.llm.types import (
     BatchRequest,
     BatchState,
     BatchStatus,
+    BatchStillEnding,
     LLMError,
     LLMModelNotFound,
     LLMRequestFailed,
@@ -348,9 +349,11 @@ class AnthropicBatchClient:
 
         A 404 is success: an earlier attempt deleted it. An ended batch is
         deleted. An in-progress one is cancelled, and this raises
-        `LLMRequestFailed`, as it does for one still canceling: the provider
+        `BatchStillEnding`, as it does for one still canceling: the provider
         deletes only an ended batch, and the caller tries again later (collect's
-        delete retry runs every 30 minutes).
+        delete retry runs every 30 minutes). Waiting here for the batch to end
+        was rejected: it would hold the lock for as long as the cancel takes,
+        which is unbounded (NEU-3032).
         """
         if batch_id is None:
             return
@@ -369,8 +372,11 @@ class AnthropicBatchClient:
                 lambda: self._client.messages.batches.cancel(batch_id, timeout=CONTROL_TIMEOUT),
                 "the cancel",
             )
-            raise LLMRequestFailed(f"batch {batch_id} was in progress: cancelled, and still ending")
-        raise LLMRequestFailed(f"batch {batch_id} is {state.raw_status}: still ending")
+            raise BatchStillEnding(f"batch {batch_id} was in progress: cancelled, and still ending")
+        if state.raw_status == "canceling":
+            raise BatchStillEnding(f"batch {batch_id} is canceling: still ending")
+        # A status this module does not know stays a failed delete, so it is seen.
+        raise LLMRequestFailed(f"batch {batch_id} is {state.raw_status}: not deleted")
 
     async def list_batches(self) -> list[BatchState]:
         """One page of the workspace's batches, newest first (§6.6). For the sweep only."""

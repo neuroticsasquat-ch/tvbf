@@ -139,6 +139,21 @@ class LLMModelNotFound(LLMRequestFailed):
     """
 
 
+class BatchStillEnding(LLMRequestFailed):
+    """A delete found the batch cancelled at the provider but not yet ended (NEU-3032).
+
+    Anthropic deletes only an ended batch, so `AnthropicBatchClient.delete`
+    cancels one in progress and raises this, as it does for one already
+    canceling. **Nothing went wrong**: the next attempt deletes it. Collect's
+    delete retry and the sweep catch it by name, log it at INFO, leave
+    `files_deleted_at` null so `outstanding` keeps the batch wait polling, and
+    count it as no failure.
+
+    A subclass of `LLMRequestFailed` so that a caller that does not ask for it
+    by name still treats it as a delete that has not happened.
+    """
+
+
 class LLMResponseInvalid(LLMError):
     """A response arrived and could not be believed — the body did not decode as
     JSON, or decoded to something other than an object.
