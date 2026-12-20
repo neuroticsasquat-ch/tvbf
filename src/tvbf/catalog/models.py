@@ -57,6 +57,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -1734,12 +1735,13 @@ class IngestRun(Base):
             # and kept for its historical rows; `push_airs_today` and
             # `push_events` are the two delivery tasks that replaced it.
             # `watch_providers_refresh` is the nightly refresh of tracked shows'
-            # offers (NEU-2963).
+            # offers (NEU-2963) and `images_refresh` the daily storing of every
+            # catalog image in our own bucket (NEU-3282).
             "kind IN ('initial', 'update', 'akas_backfill', 'ratings_backfill', "
             "'show_refresh', 'person_update', 'episode_credits_backfill', "
             "'catalog_initial', 'catalog_update', 'airdate_reconcile', "
             "'trending_snapshot', 'push_deliver', 'push_airs_today', 'push_events', "
-            "'watch_providers_refresh')",
+            "'watch_providers_refresh', 'images_refresh')",
             name="ck_ingest_run_kind",
         ),
         CheckConstraint(
@@ -1761,6 +1763,10 @@ class IngestRun(Base):
     shows_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
+    # What a run counted, for a job whose outcome is more than processed and failed
+    # (NEU-3282: the images job's wanted / stored / not found / coverage / budget).
+    # Null for every run that has nothing of the kind to say.
+    detail: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class RateBudget(Base):

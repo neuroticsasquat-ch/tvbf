@@ -22,6 +22,16 @@ services:
       # The nightly watch-provider refresh's own (NEU-2963), here for the rollback
       # as the two above are; the worker reads its own copy.
       HEALTHCHECK_WATCH_PROVIDERS_URL: "${HEALTHCHECK_WATCH_PROVIDERS_URL:-}"
+      # The daily image job's own (NEU-3282), here for the rollback as the ones above
+      # are; the worker reads its own copy. So are its bucket settings, which the job
+      # alone reads.
+      HEALTHCHECK_IMAGES_URL: "${HEALTHCHECK_IMAGES_URL:-}"
+      IMAGES_BUCKET: "${IMAGES_BUCKET:-tvbf-images}"
+      IMAGES_S3_ENDPOINT: "${IMAGES_S3_ENDPOINT:-}"
+      IMAGES_ACCESS_KEY_ID: "${IMAGES_ACCESS_KEY_ID:-}"
+      IMAGES_SECRET_ACCESS_KEY: "${IMAGES_SECRET_ACCESS_KEY:-}"
+      IMAGES_RATE_PER_SECOND: "${IMAGES_RATE_PER_SECOND:-20}"
+      IMAGES_RUN_BUDGET_MINUTES: "${IMAGES_RUN_BUDGET_MINUTES:-60}"
       LOG_LEVEL: "INFO"
       # Where every image URL the API composes points: our own image host, a Worker
       # over an R2 bucket that fills itself from TMDB on a miss (NEU-3279, project

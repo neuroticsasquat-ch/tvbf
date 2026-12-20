@@ -136,10 +136,18 @@ DEEPINFRA_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key=
 # DeepInfra's row is. No migration seeds its row: the limiter does, on first use.
 ANTHROPIC_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="anthropic")
 
+# TMDB's image CDN (NEU-3282), which is **not the TMDB API** and so does not
+# re-register the budget NEU-2700 moved to the proxy: the proxy forwards only
+# `/3/*`, so the image job's downloads go straight to `image.tmdb.org` and nobody
+# else paces them. Leased a window's worth at a time, at 20 a second, which is the
+# rate the mechanism exists for. No migration seeds its row: the limiter does.
+TMDB_IMAGES_BUCKET = Bucket(table="catalog.rate_budget", key_column="source", key="tmdb_images")
+
 BUCKETS: dict[str, Bucket] = {
     "tvmaze": TVMAZE_BUCKET,
     "deepinfra": DEEPINFRA_BUCKET,
     "anthropic": ANTHROPIC_BUCKET,
+    "tmdb_images": TMDB_IMAGES_BUCKET,
 }
 
 

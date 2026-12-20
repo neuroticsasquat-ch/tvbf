@@ -82,6 +82,10 @@ _Avoid_: medium size (that is the API field `image_medium`, which is one of thes
 The share of the files the image job wants (every prefilled size of every image the catalog names, tombstoned shows left out) that are stored. The job fails a run below its floor once the first fill is done; a file older than the age limit fails it whatever the coverage.
 _Avoid_: hit rate (that is the host's, per request)
 
+**Image job**:
+`python -m tvbf.jobs.images_refresh`, the daily scheduled job that keeps the image host's bucket filled: it lists the bucket, compares it with what the catalog names, and stores what is missing at the prefilled sizes until its run budget (60 minutes of downloading) is spent. Until the first fill is done every run ends with the budget exhausted, which is the job working; the first fill takes about five weeks.
+_Avoid_: image sync, image backfill (there is no separate fill: the daily job is the only writer)
+
 ### People and credits
 
 **Person**:

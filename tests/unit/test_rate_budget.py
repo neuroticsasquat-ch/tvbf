@@ -12,6 +12,7 @@ from tvbf.rate_budget import (
     ANTHROPIC_BUCKET,
     BUCKETS,
     DEEPINFRA_BUCKET,
+    TMDB_IMAGES_BUCKET,
     TVMAZE_BUCKET,
     Bucket,
     Budget,
@@ -82,18 +83,21 @@ def test_every_registered_source_names_a_distinct_bucket():
     DeepInfra is a model provider rather than a catalog source at all
     (NEU-1099), and so is Anthropic (NEU-3017), with a row of its own because a
     switch of `RECOMMENDATION_PROVIDER` must not hand one provider's ceiling to
-    the other. They are separate ceilings precisely because they are separate
-    upstreams, and a shared row would let a nightly oracle pass eat the weekly
-    recommendations pass's budget.
+    the other. `tmdb_images` (NEU-3282) is TMDB's image CDN, which the image job
+    reads directly and the TMDB proxy does not carry. They are separate ceilings
+    precisely because they are separate upstreams, and a shared row would let a
+    nightly oracle pass eat the weekly recommendations pass's budget.
 
     **TMDB is not here, and must not come back** (NEU-2700): ops' TMDB proxy
     holds that budget for every app on the account, so a bucket here would pace
-    this app inside it and nothing else.
+    this app inside it and nothing else. The image CDN is a different host and
+    is the exception that is registered.
     """
     assert BUCKETS == {
         "tvmaze": TVMAZE_BUCKET,
         "deepinfra": DEEPINFRA_BUCKET,
         "anthropic": ANTHROPIC_BUCKET,
+        "tmdb_images": TMDB_IMAGES_BUCKET,
     }
     rows = {(b.table, b.key) for b in BUCKETS.values()}
     assert len(rows) == len(BUCKETS)

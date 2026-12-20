@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, and_, desc, func, select, update
@@ -67,13 +68,16 @@ async def finalize_run(
     status: str,
     last_update_cursor: int | None = None,
     error: str | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> None:
     now = datetime.now(UTC)
-    values = {"status": status, "finished_at": now}
+    values: dict[str, Any] = {"status": status, "finished_at": now}
     if last_update_cursor is not None:
         values["last_update_cursor"] = last_update_cursor
     if error is not None:
         values["error"] = error
+    if detail is not None:
+        values["detail"] = detail
     await session.execute(update(m.IngestRun).where(m.IngestRun.id == run_id).values(**values))
 
 

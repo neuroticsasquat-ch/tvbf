@@ -114,6 +114,20 @@ DEPLOYMENTS: tuple[Deployment, ...] = (
         runs_after=("tvbf-catalog-delta",),
         active=True,
     ),
+    # After the delta (NEU-3282): a show it mirrored this morning is then in the
+    # catalog the run reads, and its images are stored the same day. 5400 s is the
+    # 60-minute download budget (`IMAGES_RUN_BUDGET_MINUTES`) plus half an hour to
+    # list the bucket and scan the catalog, and the run's live row holds the
+    # worker's deploys for as long as it runs (NEU-2548).
+    Deployment(
+        flow="tvbf-images-refresh",
+        module="tvbf.jobs.images_refresh",
+        cron="0 14 * * *",
+        timeout_seconds=5400,
+        deadman_env="HEALTHCHECK_IMAGES_URL",
+        runs_after=("tvbf-catalog-delta",),
+        active=True,
+    ),
     # Follows nothing, deliberately (NEU-1055): an entry TMDB created this morning is
     # dropped from today's snapshot whichever runs first. Cut over first (NEU-2556,
     # spec §4.13 stage 1), because it depends on nothing and a missed day is harmless.
