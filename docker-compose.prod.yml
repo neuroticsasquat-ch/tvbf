@@ -23,6 +23,12 @@ services:
       # as the two above are; the worker reads its own copy.
       HEALTHCHECK_WATCH_PROVIDERS_URL: "${HEALTHCHECK_WATCH_PROVIDERS_URL:-}"
       LOG_LEVEL: "INFO"
+      # Where every image URL the API composes points: our own image host, a Worker
+      # over an R2 bucket that fills itself from TMDB on a miss (NEU-3279, project
+      # spec IM-10). No `/t/p`: the host's paths are `/{size}/{file}`. Set here and
+      # on the worker (`docker-compose.worker.yml`), which composes the push icons.
+      # The rollback is a revert of this line; `config.py` defaults to TMDB.
+      TMDB_IMAGE_BASE_URL: "https://images.tvbingefriend.com"
       CORS_ALLOWED_ORIGINS: "https://app.tvbingefriend.com"
       COOKIE_DOMAIN: ".tvbingefriend.com"
       COOKIE_SAMESITE: "lax"

@@ -28,6 +28,8 @@ services:
       HEALTHCHECK_AIRDATE_URL: "${HEALTHCHECK_AIRDATE_URL:-}"
       HEALTHCHECK_WATCH_PROVIDERS_URL: "${HEALTHCHECK_WATCH_PROVIDERS_URL:-}"
       LOG_LEVEL: "INFO"
+      # The API's (NEU-3281, project spec IM-10): the push tasks compose their icons here.
+      TMDB_IMAGE_BASE_URL: "https://images.tvbingefriend.com"
       CORS_ALLOWED_ORIGINS: "https://app.tvbingefriend.com"
       COOKIE_DOMAIN: ".tvbingefriend.com"
       COOKIE_SAMESITE: "lax"
