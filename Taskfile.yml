@@ -540,7 +540,7 @@ tasks:
   fe:format:check:
     desc: 'Run prettier --check (task fe:format:check [-- <files>] to check only those)'
     cmds:
-      - "{{.FE_EXEC}} pnpm exec prettier --check {{if .CLI_ARGS}}{{.CLI_ARGS | replace \"frontend/\" \"\"}}{{else}}\"src/**/*.{ts,tsx,css,json}\"{{end}}"
+      - "{{.FE_EXEC}} pnpm exec prettier --check {{if .CLI_ARGS}}{{.CLI_ARGS | replace \"frontend/\" \"\"}}{{else}}\"{src,images}/**/*.{ts,tsx,css,json}\"{{end}}"
 
   fe:typecheck:
     desc: Type-check the frontend (tsc --noEmit)
@@ -575,10 +575,11 @@ tasks:
       - "{{.FE_EXEC}} pnpm run build"
 
   fe:worker-check:
-    desc: Build, then dry-run the Worker deploy (lists the dist assets, uploads nothing)
+    desc: Build, then dry-run both Worker deploys, the SPA's and the image host's (uploads nothing)
     cmds:
       - "{{.FE_EXEC}} pnpm run build"
       - "{{.FE_EXEC}} pnpm exec wrangler deploy --dry-run"
+      - "{{.FE_EXEC}} pnpm exec wrangler deploy --dry-run -c wrangler.images.jsonc"
 
   fe:logs:
     desc: Follow the frontend container logs
