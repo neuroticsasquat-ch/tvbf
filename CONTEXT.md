@@ -64,6 +64,24 @@ _Avoid_: queue, backlog, batch
 The periodic re-check of rows nothing has flagged as changed — the backstop that catches drift on the *oracle's* side, which no watermark of ours can see. Amortised rather than periodic-in-bulk: each show belongs to a fixed bucket by id and one bucket comes due per night, so every row is swept on cadence and no night ever spikes. A sweep is what preserves a pass's self-healing property once that pass stops re-deriving everything nightly.
 _Avoid_: full scan, refresh cycle, reindex
 
+### Images
+
+**Image host**:
+`images.tvbingefriend.com`: the `tvbf-images` Worker, which answers every image URL the API composes from an R2 bucket, and fetches from TMDB, stores and returns any image the bucket lacks. Since *tvbf: Self-Hosted Images* (ADR-0017) a visitor's browser loads no image from `image.tmdb.org`.
+_Avoid_: CDN, image proxy (the TMDB proxy forwards the API only), image cache (it is the only copy we serve, not a layer in front of one)
+
+**Stored image**:
+One file in the image host's bucket, keyed `{size}/{file}` exactly as TMDB names it, stored unchanged. Every stored image expires: the image job renews the ones the catalog still names at 120 days, and the bucket deletes any it has not renewed at 150. The bucket is the only record of what is stored; there is no table.
+_Avoid_: cached image, mirrored image, copy
+
+**Prefilled size**:
+A size the image job stores ahead of time for every catalog row with an image: posters at w342 and w185, episode stills at w300, headshots at w185, provider logos at w92. Every other size the host serves (the large `image_original` sizes) is stored only when someone asks for it, and is left to expire.
+_Avoid_: medium size (that is the API field `image_medium`, which is one of these per kind, not all of them)
+
+**Image coverage**:
+The share of the files the image job wants (every prefilled size of every image the catalog names, tombstoned shows left out) that are stored. The job fails a run below its floor once the first fill is done; a file older than the age limit fails it whatever the coverage.
+_Avoid_: hit rate (that is the host's, per request)
+
 ### People and credits
 
 **Person**:
