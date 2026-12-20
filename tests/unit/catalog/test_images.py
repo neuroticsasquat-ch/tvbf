@@ -45,9 +45,9 @@ def base_url(monkeypatch):
 def test_the_exposed_sizes_are_the_ones_this_ticket_chose(base_url):
     """The size mapping, asserted by name. Changing one is a visible diff here
     and not only in a docstring."""
-    assert (POSTER.medium, POSTER.original) == ("w342", "original")
+    assert (POSTER.medium, POSTER.original) == ("w342", "w780")
     assert (STILL.medium, STILL.original) == ("w300", "original")
-    assert (PROFILE.medium, PROFILE.original) == ("w185", "original")
+    assert (PROFILE.medium, PROFILE.original) == ("w185", "h632")
     assert (BACKDROP.medium, BACKDROP.original) == ("w780", "original")
     assert (LOGO.medium, LOGO.original) == ("w92", "original")
 
@@ -94,7 +94,7 @@ def test_a_size_upstream_does_not_offer_is_rejected_at_construction():
 
 def test_a_path_composes_into_a_working_url(base_url):
     assert image_url("/abc.jpg", POSTER, POSTER.medium) == f"{base_url}/w342/abc.jpg"
-    assert image_url("/abc.jpg", POSTER, POSTER.original) == f"{base_url}/original/abc.jpg"
+    assert image_url("/abc.jpg", POSTER, POSTER.original) == f"{base_url}/w780/abc.jpg"
 
 
 def test_the_base_url_is_read_from_config_not_hardcoded(monkeypatch):
@@ -139,9 +139,9 @@ def test_an_absent_path_is_null_rather_than_a_url_that_404s(base_url, absent):
 
 
 def test_each_helper_returns_the_medium_original_pair_for_its_kind(base_url):
-    assert poster_urls("/p.jpg") == (f"{base_url}/w342/p.jpg", f"{base_url}/original/p.jpg")
+    assert poster_urls("/p.jpg") == (f"{base_url}/w342/p.jpg", f"{base_url}/w780/p.jpg")
     assert still_urls("/s.jpg") == (f"{base_url}/w300/s.jpg", f"{base_url}/original/s.jpg")
-    assert profile_urls("/h.jpg") == (f"{base_url}/w185/h.jpg", f"{base_url}/original/h.jpg")
+    assert profile_urls("/h.jpg") == (f"{base_url}/w185/h.jpg", f"{base_url}/h632/h.jpg")
 
 
 def test_every_kind_composes_both_halves_of_its_pair(base_url):
@@ -150,7 +150,7 @@ def test_every_kind_composes_both_halves_of_its_pair(base_url):
     for kind in KINDS:
         medium, original = image_pair("/x.jpg", kind)
         assert medium == f"{base_url}/{kind.medium}/x.jpg"
-        assert original == f"{base_url}/original/x.jpg"
+        assert original == f"{base_url}/{kind.original}/x.jpg"
 
 
 def test_the_single_field_helper_returns_the_medium_of_its_kind(base_url):
@@ -182,11 +182,11 @@ def test_each_catalog_column_composes_through_the_kind_that_matches_it(base_url)
 
     assert poster_urls(show.poster_path) == (
         f"{base_url}/w342/show.jpg",
-        f"{base_url}/original/show.jpg",
+        f"{base_url}/w780/show.jpg",
     )
     assert poster_urls(season.poster_path) == (
         f"{base_url}/w342/season.jpg",
-        f"{base_url}/original/season.jpg",
+        f"{base_url}/w780/season.jpg",
     )
     assert still_urls(episode.still_path) == (
         f"{base_url}/w300/still.jpg",
@@ -194,7 +194,7 @@ def test_each_catalog_column_composes_through_the_kind_that_matches_it(base_url)
     )
     assert profile_urls(person.profile_path) == (
         f"{base_url}/w185/person.jpg",
-        f"{base_url}/original/person.jpg",
+        f"{base_url}/h632/person.jpg",
     )
     # No response field exposes a backdrop today — the mapping is recorded, not
     # wired. See ADR-0010.

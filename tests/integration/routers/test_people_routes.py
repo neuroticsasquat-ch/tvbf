@@ -11,7 +11,7 @@ source and every one is a decision recorded in `catalog/models.py` or
 * **`gender` is an integer upstream** and is translated back to the words TV
   Maze sent, because the SPA renders the value verbatim.
 * **Images are composed from a path**, so `image_medium` / `image_original` are
-  `w185` / `original` URLs off `TMDB_IMAGE_BASE_URL` rather than stored strings.
+  `w185` / `h632` URLs off `TMDB_IMAGE_BASE_URL` rather than stored strings.
 * **A character belongs to one show and carries no image**, so a guest role that
   recurs across three shows is three interned rows.
 
@@ -41,7 +41,7 @@ BARE = 42
 
 _IMG = get_settings().tmdb_image_base_url.rstrip("/")
 GORAN_MEDIUM = f"{_IMG}/w185/goran.jpg"
-GORAN_ORIGINAL = f"{_IMG}/original/goran.jpg"
+GORAN_ORIGINAL = f"{_IMG}/h632/goran.jpg"
 
 
 @pytest.fixture

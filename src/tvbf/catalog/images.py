@@ -13,9 +13,13 @@ and none exists.
 **The cost of composing is that the backend picks which TMDB size each name
 means, so the mapping is written down here rather than living inside a format
 string.** `KINDS` is that record: every size TMDB actually offers per kind, and
-which of them `image_medium` / `image_original` resolve to. `ImageKind` rejects
-a `medium` or `original` that upstream does not offer, so the available lists
-are load-bearing rather than a comment that can drift.
+which of them `image_medium` / `image_original` resolve to. **`image_original`
+is bounded, not TMDB's `original`, for posters (`w780`) and headshots (`h632`)**
+(NEU-3280, project spec IM-14): once images are served from our own host each
+one requested is a stored file, and a full original is often 0.3-1 MB or more.
+Stills keep `original`, because TMDB offers nothing between `w300` and it.
+`ImageKind` rejects a `medium` or `original` that upstream does not offer, so
+the available lists are load-bearing rather than a comment that can drift.
 
 Both halves of every choice are measured, not inferred from docs:
 
@@ -76,16 +80,20 @@ class ImageKind:
 # Show and season posters. `w342` (342x513) is the smallest TMDB poster wider
 # than TV Maze's 210x295 medium; `w185` (185x278) is narrower than what the SPA
 # renders today and would arrive visibly softer on the cards that fill the home
-# tabs.
+# tabs. `original` is `w780` (NEU-3280, IM-14): the largest bounded poster size,
+# well past any surface that renders one large.
 POSTER = ImageKind(
     name="poster",
     available=("w92", "w154", "w185", "w342", "w500", "w780", "original"),
     medium="w342",
+    original="w780",
 )
 
 # Episode stills. `w300` (300x169 at 16:9) is the smallest still wider than TV
 # Maze's 250x140 medium, and the only still size in that neighbourhood at all —
-# the next one down, `w185`, is 26% narrower.
+# the next one down, `w185`, is 26% narrower. `original` stays TMDB's: nothing
+# sits between `w300` and it (IM-14), so it cannot be bounded the way the two
+# above are.
 STILL = ImageKind(
     name="still",
     available=("w92", "w185", "w300", "original"),
@@ -97,11 +105,13 @@ STILL = ImageKind(
 # `w185` is 12% narrower than what ships today; `h632` is four times the pixels
 # for an avatar in a credit list. The thumbnail wins — and `PersonOut` also
 # carries `image_original`, which is what `PersonPage` already prefers for the
-# one surface that renders a headshot large.
+# one surface that renders a headshot large. That is `h632` (NEU-3280, IM-14),
+# not TMDB's `original`: an avatar-sized need does not justify a full-size file.
 PROFILE = ImageKind(
     name="profile",
     available=("w45", "w185", "h632", "original"),
     medium="w185",
+    original="h632",
 )
 
 # Backdrops. **No API field exposes one today**, and this ticket deliberately
