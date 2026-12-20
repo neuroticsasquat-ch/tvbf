@@ -92,6 +92,12 @@ def tvbf_watch_providers_refresh() -> State:
     return run_job(BY_FLOW["tvbf-watch-providers-refresh"])
 
 
+@flow(name="tvbf-images-refresh", retries=0)
+def tvbf_images_refresh() -> State:
+    """The daily storing of every catalog image in our own bucket (NEU-3282)."""
+    return run_job(BY_FLOW["tvbf-images-refresh"])
+
+
 @flow(name="tvbf-trending-snapshot", retries=0)
 def tvbf_trending_snapshot() -> State:
     """The daily trending snapshot (NEU-1055)."""

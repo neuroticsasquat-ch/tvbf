@@ -1,12 +1,12 @@
 """The shape every run-row-backed scheduled job shares (NEU-1008, NEU-1035).
 
-Seven jobs run on a schedule, all of them on the Prefect worker's
+Eight jobs run on a schedule, all of them on the Prefect worker's
 (`orchestration/flows/deployments.py` holds each one's cron, and NEU-2556,
 NEU-2557, NEU-2559 and NEU-2561 moved them off Coolify's scheduled tasks), and
 they do not all fit this shape.
-Six do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
-daily trending snapshot (NEU-1055), the two push delivery tasks (NEU-1540) and
-the nightly watch-provider refresh (NEU-2963) —
+Seven do — the TMDB catalog delta, the airdate reconciliation (NEU-1145), the
+daily trending snapshot (NEU-1055), the two push delivery tasks (NEU-1540), the
+nightly watch-provider refresh (NEU-2963) and the daily image job (NEU-3282) —
 differing only in which run kind they take, which body they await and which
 deadman they feed; the TV Maze daily was
 the first and NEU-1050 retired it. The weekly recommendations pass (NEU-1109,

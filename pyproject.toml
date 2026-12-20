@@ -26,6 +26,7 @@ dependencies = [
     "opentelemetry-instrumentation-logging",
     "anthropic>=2.20.0",
     "httpx2>=2.18.1",
+    "obstore>=0.12.1",
 ]
 
 # A dependency group, not an extra: uv installs it by default (`uv sync`, CI's shared

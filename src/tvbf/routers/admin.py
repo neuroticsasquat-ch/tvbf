@@ -115,6 +115,7 @@ def _serialize_run(row: m.IngestRun) -> dict:
         "shows_failed": row.shows_failed,
         "last_update_cursor": row.last_update_cursor,
         "error": row.error,
+        "detail": row.detail,
     }
 
 

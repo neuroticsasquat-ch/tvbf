@@ -247,6 +247,17 @@ tasks:
     cmds:
       - "{{.EXEC}} python -m tvbf.jobs.watch_providers_refresh"
 
+  refresh:images:
+    # The *manual* trigger. In prod the Prefect worker runs it (NEU-3282), on the
+    # schedule in `orchestration/flows/deployments.py`, once the day's catalog
+    # delta is done, with its own `HEALTHCHECK_IMAGES_URL` deadman. Needs the
+    # bucket's three credentials (it exits 1 and writes no run row without them)
+    # and reaches TMDB's image CDN directly, with no proxy. Exit 0 = the run
+    # succeeded; poll it through `task ingest:status -- <uuid>`.
+    desc: Store every catalog image missing from the image bucket, until the budget runs out (NEU-3282)
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.images_refresh"
+
   push:airs-today:
     # The *manual* trigger. In prod the Prefect worker runs it (NEU-2559), on the
     # schedule in `orchestration/flows/deployments.py`, once the day's catalog

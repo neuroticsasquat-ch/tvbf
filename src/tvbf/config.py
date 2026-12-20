@@ -215,6 +215,28 @@ class Settings(BaseSettings):
     healthcheck_watch_providers_url: str | None = Field(
         default=None, alias="HEALTHCHECK_WATCH_PROVIDERS_URL"
     )
+    # The daily image job's own deadman (NEU-3282), for the rule above.
+    healthcheck_images_url: str | None = Field(default=None, alias="HEALTHCHECK_IMAGES_URL")
+
+    # The image job's store (NEU-3282, project spec §6.2): the R2 bucket behind
+    # `images.tvbingefriend.com`, reached over R2's S3 endpoint with a token that
+    # reads and writes that one bucket. **Only `tvbf.jobs.images_refresh` reads
+    # the three credentials**; the job refuses to start without them
+    # (`images_configured`), so a worker with none logs and pings down rather than
+    # failing on the first write. They are added to both compose files and the
+    # worker's Coolify UI like every setting, and to no other job's reading.
+    images_bucket: str = Field(default="tvbf-images", alias="IMAGES_BUCKET")
+    images_s3_endpoint: str | None = Field(default=None, alias="IMAGES_S3_ENDPOINT")
+    images_access_key_id: str | None = Field(default=None, alias="IMAGES_ACCESS_KEY_ID")
+    images_secret_access_key: str | None = Field(default=None, alias="IMAGES_SECRET_ACCESS_KEY")
+    # The ceiling on downloads from TMDB's image CDN, shared by every process
+    # through the `tmdb_images` rate budget. It is ours, not TMDB's: the CDN
+    # publishes no limit, and the job honours a 429 whatever this says.
+    images_rate_per_second: int = Field(default=20, ge=1, alias="IMAGES_RATE_PER_SECOND")
+    # How long a run spends downloading before it stops cleanly and leaves the rest
+    # to the next one (IM-16). It also bounds how long the run's live row holds the
+    # worker's deploys (NEU-2548).
+    images_run_budget_minutes: int = Field(default=60, ge=1, alias="IMAGES_RUN_BUDGET_MINUTES")
 
     # Web Push (VAPID) — project spec §5.5. Base64url **raw** keys, the format
     # `py_vapid` emits and `pywebpush` consumes: a 32-byte private scalar and a
@@ -439,6 +461,23 @@ class Settings(BaseSettings):
     @property
     def cors_allowed_origins(self) -> list[str]:
         return [o.strip() for o in self.cors_allowed_origins_raw.split(",") if o.strip()]
+
+    @property
+    def missing_images_settings(self) -> list[str]:
+        """The image job's credentials that are not set, by their variable names.
+
+        Empty means the job may start. A list rather than a bool so the refusal
+        can say which one, which is the whole of what an operator reads there.
+        """
+        return [
+            alias
+            for alias, value in (
+                ("IMAGES_S3_ENDPOINT", self.images_s3_endpoint),
+                ("IMAGES_ACCESS_KEY_ID", self.images_access_key_id),
+                ("IMAGES_SECRET_ACCESS_KEY", self.images_secret_access_key),
+            )
+            if not value
+        ]
 
     @property
     def vapid_configured(self) -> bool:
