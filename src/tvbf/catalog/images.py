@@ -2,7 +2,10 @@
 size each API field name means.
 
 TV Maze stored a **full image URL**; TMDB stores a **path fragment** —
-`/abc.jpg` — which is only an image once a base URL and a size are prepended.
+`/abc.jpg` — which is only an image once a base URL and a size are prepended. The base
+is `TMDB_IMAGE_BASE_URL`: our own image host in production (NEU-3281, project
+spec IM-10), which serves TMDB's files under TMDB's size names, and TMDB's
+`image.tmdb.org` by default for local development (IM-13).
 Something has to compose the two, and NEU-1063 decided the **backend** does it:
 `image_medium` and `image_original` stay full URLs, so the API contract is
 byte-for-byte what it was and the SPA needs no work at cutover. The alternative
@@ -148,7 +151,7 @@ KINDS: tuple[ImageKind, ...] = (POSTER, STILL, PROFILE, BACKDROP, LOGO)
 
 
 def image_url(path: str | None, kind: ImageKind, size: str) -> str | None:
-    """Compose one TMDB image URL, or `None` when there is no image.
+    """Compose one image URL, on the configured image host, or `None` when there is no image.
 
     `size` is checked against `kind.available` on every call rather than trusted
     from the docstring. TMDB answers an unknown size with a placeholder image

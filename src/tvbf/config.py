@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     # holds the one token and the one budget; this app holds neither.
     # Server-side only — nothing TMDB-shaped reaches the SPA.
     tmdb_base_url: str = Field(..., alias="TMDB_BASE_URL")
+    # Where composed image URLs point (`catalog/images.py`), and **not TMDB's host
+    # in production**: both prod compose files set it to our own image host
+    # (NEU-3281, project spec IM-10), whose paths are `/{size}/{file}`. The default
+    # stays TMDB's so that local development needs no bucket (IM-13).
     tmdb_image_base_url: str = Field(
         default="https://image.tmdb.org/t/p", alias="TMDB_IMAGE_BASE_URL"
     )
