@@ -1,6 +1,6 @@
 # The backend composes TMDB image URLs
 
-**Status:** accepted (2026-08-12)
+**Status:** accepted (2026-08-12), amended by NEU-3280 (`image_original` sizes, see the table below)
 **Context:** [ADR-0007](./0007-tmdb-replaces-tvmaze-as-the-catalog-source.md), NEU-1063
 
 TV Maze stored a **full image URL**. TMDB stores a **path fragment** — `/abc.jpg` — which is only an image once a base URL and a size are prepended. Something has to compose the two, and until this ADR nothing decided what.
@@ -24,7 +24,9 @@ A composed URL bakes in a size choice that the client can no longer make. That c
 | `image_medium` | poster (show, season) | 210x295 | `w342` (342x513) | Smallest poster wider than what ships today. `w185` is narrower and lands visibly softer on the home-tab cards. |
 | `image_medium` | still (episode) | 250x140 | `w300` (300x169) | Smallest still wider than today's. The next one down, `w185`, is 26% narrower. |
 | `image_medium` | profile (person) | 210x295 | `w185` (185x278) | TMDB offers nothing between `w185` and `h632` (~421x632), so neither brackets 210x295. 12% narrower beats four times the pixels for an avatar in a credit list — and `PersonOut.image_original` is what the one large-headshot surface already prefers. |
-| `image_original` | all | full size | `original` | The only faithful reading. |
+| `image_original` | poster (show, season) | full size | `w780` | Bounded by NEU-3280 ([ADR-0017](0017-we-serve-tmdb-images-from-our-own-host-and-let-every-copy-expire.md), IM-14). Was `original`, "the only faithful reading", until each one requested became a stored file. |
+| `image_original` | profile (person) | full size | `h632` | Bounded by NEU-3280, as above. |
+| `image_original` | still (episode) | full size | `original` | TMDB offers nothing between `w300` and `original`. |
 
 Both halves are measured rather than taken from documentation. The sizes are a `GET /configuration` reading on 2026-08-12 — identical to NEU-1063's 2026-08-09 reading, plus `profile_sizes` (`w45 w185 h632 original`), which that one did not record. The TV Maze dimensions are pixels read off real `static.tvmaze.com` images, three per kind from the local mirror: 210x295, 250x140 and 210x295 exactly, in every sample.
 
