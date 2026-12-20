@@ -13,11 +13,13 @@ not, because browse and search reach the long tail. Logos belong to no show.
 keys is hundreds of megabytes the worker has no other use for. The scan streams
 each column's distinct paths, counts them, and keeps only the *missing* keys, and
 only as many of those as one run's budget could download. The bucket's own
-listing is the one large structure, and it is a set of keys.
+listing is the one large structure, a dict of key to age in days.
 """
 
+import heapq
 import re
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from sqlalchemy import Select, select, union
@@ -102,6 +104,16 @@ class Scan:
 
     wanted: int = 0
     present: int = 0
+    # How many wanted files the bucket holds at each age in whole days. Ages top out
+    # near the bucket's 150-day lifecycle, so this stays a few hundred entries
+    # whatever the catalog's size, and it is all the run needs to judge and report
+    # the oldest file and how many are past the age limit (NEU-3283).
+    ages: Counter[int] = field(default_factory=Counter)
+    # The wanted, stored files due for renewal, oldest first, at most `renew_limit`
+    # of them as `(age_days, key)`.
+    renewable: list[tuple[int, str]] = field(default_factory=list)
+    # Every due file, including those past the limit.
+    renewable_total: int = 0
     # Paths the host would not serve (an extension outside `.jpg` / `.png`), once each.
     skipped: int = 0
     # The first missing keys in fill order, at most `missing_limit` of them.
@@ -112,16 +124,24 @@ class Scan:
 
 async def scan(
     session: AsyncSession,
-    stored: set[str],
+    stored: Mapping[str, int],
     *,
     missing_limit: int,
+    renew_after_days: int,
+    renew_limit: int | None = None,
     on_batch: Callable[[], Awaitable[None]] | None = None,
 ) -> Scan:
-    """Walk the catalog's wanted keys once, counting and collecting what is missing.
+    """Walk the catalog's wanted keys once, counting and collecting what needs work.
 
-    `on_batch` is awaited every page of paths (a run's heartbeat).
+    `stored` maps each key the bucket holds to its age in whole days. A wanted key
+    it lacks is **missing**; one it holds at `renew_after_days` or more is
+    **renewable**. Only the oldest `renew_limit` renewable keys are kept (all of
+    them when it is None), in a bounded heap, so a run with renewal due on the
+    whole catalog does not hold 2.6M tuples. `on_batch` is awaited every page of
+    paths (a run's heartbeat).
     """
     result = Scan()
+    heap: list[tuple[int, str]] = []
     for source in sources():
         stream = await session.stream_scalars(source.paths.execution_options(yield_per=_PAGE))
         seen = 0
@@ -133,8 +153,16 @@ async def scan(
             for size in source.sizes:
                 key = f"{size}/{name}"
                 result.wanted += 1
-                if key in stored:
+                age = stored.get(key)
+                if age is not None:
                     result.present += 1
+                    result.ages[age] += 1
+                    if age >= renew_after_days:
+                        result.renewable_total += 1
+                        if renew_limit is None or len(heap) < renew_limit:
+                            heapq.heappush(heap, (age, key))
+                        elif renew_limit and age > heap[0][0]:
+                            heapq.heappushpop(heap, (age, key))
                     continue
                 result.missing_total += 1
                 if len(result.missing) < missing_limit:
@@ -142,4 +170,5 @@ async def scan(
             seen += 1
             if on_batch is not None and seen % _PAGE == 0:
                 await on_batch()
+    result.renewable = sorted(heap, reverse=True)
     return result
