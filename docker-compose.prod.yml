@@ -32,6 +32,9 @@ services:
       IMAGES_SECRET_ACCESS_KEY: "${IMAGES_SECRET_ACCESS_KEY:-}"
       IMAGES_RATE_PER_SECOND: "${IMAGES_RATE_PER_SECOND:-20}"
       IMAGES_RUN_BUDGET_MINUTES: "${IMAGES_RUN_BUDGET_MINUTES:-60}"
+      IMAGES_RENEW_AFTER_DAYS: "${IMAGES_RENEW_AFTER_DAYS:-120}"
+      IMAGES_MAX_AGE_DAYS: "${IMAGES_MAX_AGE_DAYS:-135}"
+      IMAGES_MIN_COVERAGE: "${IMAGES_MIN_COVERAGE:-0}"
       LOG_LEVEL: "INFO"
       # Where every image URL the API composes points: our own image host, a Worker
       # over an R2 bucket that fills itself from TMDB on a miss (NEU-3279, project

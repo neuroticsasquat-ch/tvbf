@@ -237,6 +237,15 @@ class Settings(BaseSettings):
     # to the next one (IM-16). It also bounds how long the run's live row holds the
     # worker's deploys (NEU-2548).
     images_run_budget_minutes: int = Field(default=60, ge=1, alias="IMAGES_RUN_BUDGET_MINUTES")
+    # Ages (NEU-3283, IM-3): a stored file the catalog still names is renewed at
+    # `IMAGES_RENEW_AFTER_DAYS`, the bucket's lifecycle deletes it at 150, and the
+    # run fails when one is older than `IMAGES_MAX_AGE_DAYS`. 0 is allowed for the
+    # renewal age so a hand run can renew everything (the ticket's check).
+    images_renew_after_days: int = Field(default=120, ge=0, alias="IMAGES_RENEW_AFTER_DAYS")
+    images_max_age_days: int = Field(default=135, ge=1, alias="IMAGES_MAX_AGE_DAYS")
+    # The run fails when the share of wanted files the bucket holds ends under this.
+    # 0 only logs it; set to 0.99 once the first fill reaches 99% (IM-16).
+    images_min_coverage: float = Field(default=0.0, ge=0.0, le=1.0, alias="IMAGES_MIN_COVERAGE")
 
     # Web Push (VAPID) — project spec §5.5. Base64url **raw** keys, the format
     # `py_vapid` emits and `pywebpush` consumes: a 32-byte private scalar and a

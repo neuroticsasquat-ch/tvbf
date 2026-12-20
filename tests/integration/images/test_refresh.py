@@ -7,8 +7,8 @@ says, not what the function returns.
 """
 
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 
 import obstore
 from obstore.store import MemoryStore
@@ -19,7 +19,7 @@ from tvbf.catalog.runs import create_run
 from tvbf.db import SessionLocal
 from tvbf.images import refresh, wanted
 from tvbf.images.cdn import Download, DownloadFailed, RateLimited
-from tvbf.images.store import ObstoreImageStore
+from tvbf.images.store import ObstoreImageStore, StoredObject
 
 _ID = 9_800_000
 
@@ -61,9 +61,36 @@ class FakeClock:
         return self.now
 
 
+class AgedStore(ObstoreImageStore):
+    """A store whose listing reports chosen ages, because a bucket's modified time is its own.
+
+    `ages` is days old by key; a key it does not name is a day old. `put` goes through
+    unchanged, so a renewal's rewrite is visible in the store's contents but not in a
+    later listing, which is all one run reads.
+    """
+
+    def __init__(self, store: MemoryStore, ages: dict[str, int]):
+        super().__init__(store)
+        self.ages = ages
+
+    async def list(self) -> AsyncIterator[StoredObject]:
+        async for obj in super().list():
+            days = self.ages.get(obj.key, 1)
+            yield StoredObject(obj.key, datetime.now(UTC) - timedelta(days=days, hours=1))
+
+
 def _bucket() -> tuple[MemoryStore, ObstoreImageStore]:
     raw = MemoryStore()
     return raw, ObstoreImageStore(raw)
+
+
+async def _aged_bucket(ages: dict[str, int]) -> tuple[MemoryStore, AgedStore]:
+    """A bucket already holding every key in `ages`, listed at those ages."""
+    raw = MemoryStore()
+    store = AgedStore(raw, ages)
+    for key in ages:
+        await store.put(key, b"old", "image/jpeg")
+    return raw, store
 
 
 async def _keys(raw: MemoryStore) -> set[str]:
@@ -347,10 +374,12 @@ async def test_the_run_row_carries_the_outcome_in_its_detail(session):
         "wanted": 3,
         "already_stored": 1,
         "stored": 1,
+        "renewed": 0,
         "not_found": 1,
         "failed": 0,
         "skipped": 0,
         "coverage": 0.6667,
+        "oldest_age_days": 0,
         "budget_exhausted": False,
     }
 
@@ -359,10 +388,164 @@ async def test_the_scan_keeps_no_more_missing_keys_than_a_run_could_download(ses
     for n in range(5):
         await _seed_show(session, still=f"/s{n}.jpg")
 
-    scanned = await wanted.scan(session, set(), missing_limit=2)
+    scanned = await wanted.scan(session, {}, missing_limit=2, renew_after_days=120)
 
     assert len(scanned.missing) == 2
     assert (scanned.missing_total, scanned.wanted) == (5, 5)
+
+
+async def test_a_file_past_the_renewal_age_is_renewed_oldest_first(session):
+    for n in range(3):
+        await _seed_show(session, still=f"/s{n}.jpg")
+    raw, store = await _aged_bucket({"w300/s0.jpg": 121, "w300/s1.jpg": 140, "w300/s2.jpg": 119})
+    cdn = StubCDN({"w300/s1.jpg": Download(b"fresh-1", "image/jpeg")})
+
+    result, run = await _run(session, store, cdn, concurrency=1, max_age_days=150)
+
+    # 119 days is not yet due; the other two go oldest first.
+    assert cdn.calls == ["w300/s1.jpg", "w300/s0.jpg"]
+    assert bytes(await (await obstore.get_async(raw, "w300/s1.jpg")).bytes_async()) == b"fresh-1"
+    assert (result.renewed, result.stored) == (2, 0)
+    assert (run.status, run.shows_processed) == ("succeeded", 2)
+    assert run.detail["renewed"] == 2
+    assert run.detail["oldest_age_days"] == 119
+
+
+async def test_renewal_shares_the_budget_with_the_store_phase_and_comes_after_it(session):
+    await _seed_show(session, still="/old.jpg")
+    await _seed_show(session, still="/new.jpg")
+    _, store = await _aged_bucket({"w300/old.jpg": 130})
+    clock = FakeClock()
+    cdn = StubCDN()
+    cdn.on_fetch = lambda: setattr(clock, "now", clock.now + 1)
+
+    first, run = await _run(
+        session, store, cdn, clock=clock, budget_seconds=1.0, concurrency=1, max_age_days=150
+    )
+
+    # One download's worth of budget goes to what is missing; the renewal waits.
+    assert cdn.calls == ["w300/new.jpg"]
+    assert (first.stored, first.renewed, first.budget_exhausted) == (1, 0, True)
+    assert run.detail["budget_exhausted"] is True
+
+
+async def test_an_on_demand_size_is_never_renewed(session):
+    await _seed_show(session, poster="/poster.jpg")
+    _, store = await _aged_bucket(
+        {
+            "w342/poster.jpg": 10,
+            "w185/poster.jpg": 10,
+            "w780/poster.jpg": 149,
+            "w780/other.jpg": 149,
+        }
+    )
+    cdn = StubCDN()
+
+    result, run = await _run(session, store, cdn)
+
+    # `w780` is the bounded `image_original` (IM-14): stored on demand, left to expire,
+    # and neither renewed nor counted against the age limit.
+    assert cdn.calls == []
+    assert (result.renewed, run.status) == (0, "succeeded")
+    assert run.detail["oldest_age_days"] == 10
+
+
+async def test_a_replaced_image_the_catalog_no_longer_names_is_left_to_expire(session):
+    await _seed_show(session, still="/current.jpg")
+    _, store = await _aged_bucket({"w300/current.jpg": 5, "w300/replaced.jpg": 149})
+    cdn = StubCDN()
+
+    result, run = await _run(session, store, cdn)
+
+    assert cdn.calls == []
+    assert run.status == "succeeded"
+
+
+async def test_coverage_under_the_floor_fails_the_run(session):
+    await _seed_show(session, still="/there.jpg")
+    await _seed_show(session, still="/missing.jpg")
+    _, store = _bucket()
+
+    result, run = await _run(session, store, StubCDN({"w300/missing.jpg": None}), min_coverage=0.99)
+
+    assert result.coverage == 0.5
+    assert run.status == "failed"
+    assert "coverage 50.00% is under the floor of 99.00%" in (run.error or "")
+    assert run.detail["coverage"] == 0.5
+    assert run.finished_at is not None
+
+
+async def test_a_coverage_floor_of_zero_only_logs(session):
+    await _seed_show(session, still="/missing.jpg")
+    _, store = _bucket()
+
+    result, run = await _run(session, store, StubCDN({"w300/missing.jpg": None}), min_coverage=0.0)
+
+    assert result.coverage == 0.0
+    assert run.status == "succeeded"
+
+
+async def test_a_wanted_file_past_the_age_limit_fails_the_run(session):
+    await _seed_show(session, still="/ancient.jpg")
+    # Past the limit and not renewed, here because the budget has no room for it.
+    _, store = await _aged_bucket({"w300/ancient.jpg": 136})
+
+    result, run = await _run(session, store, StubCDN(), budget_seconds=0.0, max_age_days=135)
+
+    assert run.status == "failed"
+    assert "1 stored file(s)" in (run.error or "")
+    assert run.detail["oldest_age_days"] == 136
+    assert result.oldest_age_days == 136
+
+
+async def test_a_file_at_the_age_limit_passes_and_one_renewed_this_run_no_longer_counts(session):
+    await _seed_show(session, still="/edge.jpg")
+    await _seed_show(session, still="/was-ancient.jpg")
+    _, store = await _aged_bucket({"w300/edge.jpg": 135, "w300/was-ancient.jpg": 140})
+    cdn = StubCDN()
+
+    # No room to renew `edge` (due at 120), but `was-ancient` is the older and goes first.
+    result, run = await _run(
+        session, store, cdn, concurrency=1, max_age_days=135, renew_after_days=136
+    )
+
+    assert cdn.calls == ["w300/was-ancient.jpg"]
+    assert (run.status, run.detail["oldest_age_days"]) == ("succeeded", 135)
+
+
+async def test_a_renewal_the_cdn_cannot_answer_leaves_an_ageing_file_that_fails_the_run(session):
+    await _seed_show(session, still="/gone-upstream.jpg")
+    _, store = await _aged_bucket({"w300/gone-upstream.jpg": 140})
+
+    result, run = await _run(session, store, StubCDN({"w300/gone-upstream.jpg": None}))
+
+    assert (result.not_found, result.renewed) == (1, 0)
+    assert run.status == "failed"
+
+
+async def test_a_failed_renewal_is_counted_and_does_not_fail_a_run_within_the_age_limit(session):
+    await _seed_show(session, still="/flaky.jpg")
+    _, store = await _aged_bucket({"w300/flaky.jpg": 125})
+    cdn = StubCDN({"w300/flaky.jpg": DownloadFailed("HTTP 503")})
+
+    result, run = await _run(session, store, cdn, attempts=2)
+
+    assert (result.failed, result.renewed) == (1, 0)
+    assert (run.status, run.shows_failed) == ("succeeded", 1)
+
+
+async def test_the_scan_keeps_only_the_oldest_renewals_a_run_could_make(session):
+    for n in range(4):
+        await _seed_show(session, still=f"/s{n}.jpg")
+    ages = {"w300/s0.jpg": 121, "w300/s1.jpg": 130, "w300/s2.jpg": 125, "w300/s3.jpg": 100}
+
+    scanned = await wanted.scan(
+        session, ages, missing_limit=10, renew_after_days=120, renew_limit=2
+    )
+
+    assert scanned.renewable == [(130, "w300/s1.jpg"), (125, "w300/s2.jpg")]
+    assert scanned.renewable_total == 3
+    assert dict(scanned.ages) == {121: 1, 130: 1, 125: 1, 100: 1}
 
 
 async def test_a_bucket_that_cannot_be_listed_fails_the_job_and_writes_nothing(

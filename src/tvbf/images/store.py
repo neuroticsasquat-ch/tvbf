@@ -23,7 +23,7 @@ from tvbf.config import Settings
 
 class StoredObject(NamedTuple):
     key: str
-    # Kept because renewal reads it (the next ticket); a listing carries it free.
+    # What renewal and the age gate read (NEU-3283); a listing carries it free.
     last_modified: datetime
 
 
