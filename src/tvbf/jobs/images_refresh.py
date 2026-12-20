@@ -56,6 +56,12 @@ async def run_images_daily(settings: Settings) -> bool:
 
 
 def main() -> int:
+    # `httpx` logs every request at INFO, and this job makes one per image: about
+    # 72,000 lines a day while the bucket fills, ~22,000 a day for renewals after.
+    # The run's own summary and its `detail` say what happened, and a failure still
+    # logs as a warning of ours. `scheduled_main`'s `configure_logging` resets the
+    # root handlers, not a child logger's level, so this survives it.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     return scheduled_main(
         runner=run_images_daily,
         healthcheck_url=lambda s: s.healthcheck_images_url,

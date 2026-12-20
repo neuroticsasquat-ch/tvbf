@@ -5,7 +5,10 @@ here is the contract the scheduler and Uptime Kuma read: the refusal without
 credentials, the run kind, the exit code and the pings to its own check.
 """
 
+import logging
+
 import httpx
+import pytest
 import respx
 from sqlalchemy import select
 
@@ -120,9 +123,31 @@ async def test_the_run_it_creates_carries_its_own_kind(session, monkeypatch):
     assert kinds == ["images_refresh"]
 
 
-def test_main_exits_zero_on_a_successful_run(monkeypatch):
+@pytest.fixture
+def httpx_log(monkeypatch):
+    """`main()` sets a process-wide logger level; give it back after the test."""
+    log = logging.getLogger("httpx")
+    monkeypatch.setattr(log, "level", logging.NOTSET)
+    return log
+
+
+def test_main_exits_zero_on_a_successful_run(monkeypatch, httpx_log):
     async def _ok(settings):
         return True
 
     monkeypatch.setattr(images_refresh, "run_images_daily", _ok)
     assert images_refresh.main() == 0
+
+
+def test_main_stops_httpx_logging_a_line_per_image(monkeypatch, httpx_log):
+    """One request per image would be tens of thousands of INFO lines a day."""
+
+    async def _ok(settings):
+        return True
+
+    monkeypatch.setattr(images_refresh, "run_images_daily", _ok)
+
+    images_refresh.main()
+
+    assert not httpx_log.isEnabledFor(logging.INFO)
+    assert httpx_log.isEnabledFor(logging.WARNING)
