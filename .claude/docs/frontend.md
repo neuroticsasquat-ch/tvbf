@@ -41,7 +41,7 @@ Quality gates:
 - `task fe:lint` — oxlint
 - `task fe:format` / `task fe:format:check` — prettier write / check (`task fe:format:check -- <files>` checks only those)
 - `task fe:typecheck` — `tsc --noEmit`
-- `task fe:build` / `task fe:worker-check` — the production build, and a dry-run of the Worker deploy
+- `task fe:build` / `task fe:worker-check` — the production build, and a dry-run of both Worker deploys (the SPA's and the image host's)
 - `task fe:generate` — re-export the root `openapi.json` from the backend and regenerate `src/api/schema.d.ts` from it (`scripts/generate-api.sh`); commit both. CI's `api-types` job fails when either is stale (NEU-2261)
 
 ## The backend contract
@@ -96,6 +96,19 @@ frontend/src/
     serviceWorker.ts   # registers the hand-written public/sw.js (push only, no caches); the API base rides on its URL (NEU-1483)
   pages/               # WatchNextPage, UpcomingPage, MyShowsPage, SearchPage, ShowDetailPage, EpisodesPage, EpisodePage, LoginPage, SignupPage, NotFoundPage
   test/                # MSW handlers + setup
+```
+
+`frontend/images/` is not part of the SPA: it is **the image host's Worker** (NEU-3279, ADR-0017,
+`docs/specs/tvbf-self-hosted-images-project-spec.md` §5), `tvbf-images` on
+`images.tvbingefriend.com`, bound to the R2 bucket `tvbf-images`. It lives here to share pnpm,
+vitest, oxlint and the `fe-*` hooks, and deploys on its own (`wrangler.images.jsonc`,
+`pnpm deploy:images`, a second Workers Builds project) so a bad SPA deploy cannot break images.
+
+```
+frontend/images/
+  host.ts      # serveImage: the request rules and the §5.2 answer table; free of Worker globals, handed its bucket, fetch, waitUntil and a reporter
+  host.test.ts # every row of the answer table and the refusals, against a Map-backed bucket
+  worker.ts    # the thin entry: binds R2, reports failures to Bugsink through @sentry/cloudflare
 ```
 
 ## Conventions

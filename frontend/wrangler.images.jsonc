@@ -1,0 +1,19 @@
+// The image host's Worker (NEU-3279, ADR-0017): `tvbf-images` on images.tvbingefriend.com,
+// bound to the R2 bucket `tvbf-images`. It is its own Worker and its own Workers Builds project
+// (watch path `frontend/**`), so a bad SPA deploy cannot break images. The bucket and its
+// lifecycle rule (delete at 150 days) must exist before the first deploy that binds it, or that
+// deploy fails.
+//
+// `SENTRY_DSN` is a secret, set on the Worker with `wrangler secret put` and deliberately not
+// declared here, so a deploy keeps it.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tvbf-images",
+  "main": "images/worker.ts",
+  "compatibility_date": "2026-10-16",
+  // Sentry's SDK reads the request context through AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "images.tvbingefriend.com", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "tvbf-images" }],
+  "observability": { "enabled": true }
+}
