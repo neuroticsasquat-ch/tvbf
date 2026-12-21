@@ -34,8 +34,10 @@ function InvitedToast() {
   useEffect(() => {
     if (invited && connections && connections.length > 0) {
       toast(`You're now connected with @${connections[0].user.handle}.`, { duration: 5000 });
-      // Clear the nav state so a cold reload does not repeat the toast.
-      window.history.replaceState({}, "");
+      // Clear the nav state so a cold reload does not repeat the toast. Only
+      // `usr`, which is where React Router keeps it: `idx` beside it is what
+      // BackButton reads to know there is somewhere to go back to.
+      window.history.replaceState({ ...window.history.state, usr: null }, "");
     }
   }, [invited, connections]);
 

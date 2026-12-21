@@ -17,6 +17,7 @@ import { DeleteAccountDialog } from "./DeleteAccountDialog";
 import { FeedbackDialog } from "./feedback/FeedbackDialog";
 import { SearchOverlay } from "./SearchOverlay";
 import { SasquatchMark } from "./SasquatchMark";
+import { BackButton } from "./BackButton";
 import { BrandLockup } from "./BrandLockup";
 import { UnverifiedEmailBanner } from "./UnverifiedEmailBanner";
 import { PushNudgeCard } from "./push/PushNudgeCard";
@@ -43,6 +44,7 @@ export function AppShell() {
   const [searchBusy, setSearchBusy] = useState(false);
   const searchFormRef = useRef<HTMLFormElement>(null);
   const overlayRef = useRef<HTMLElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
 
   // Clear search overlay whenever the user navigates anywhere.
   const [prevLocationKey, setPrevLocationKey] = useState(location.key);
@@ -93,6 +95,9 @@ export function AppShell() {
       if (!target) return;
       if (searchFormRef.current?.contains(target)) return;
       if (overlayRef.current?.contains(target)) return;
+      // Back closes the overlay itself; clearing here first would let the same
+      // tap go on to leave the page underneath.
+      if (backRef.current?.contains(target)) return;
       // Radix Dialog content (FilterSheet) renders into a portal, so its DOM
       // sits outside the overlay's subtree. Treat any open dialog as inside-the-overlay
       // for dismiss purposes.
@@ -235,6 +240,7 @@ export function AppShell() {
       {/* The top inset clears the iOS status bar in a standalone launch (NEU-1482). */}
       <header className="sticky top-0 z-30 border-b border-border bg-background pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
+          <BackButton ref={backRef} onBack={overlayActive ? () => setSearchInput("") : undefined} />
           <Link
             to="/"
             className="inline-flex shrink-0 items-center"

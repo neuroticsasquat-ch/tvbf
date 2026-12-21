@@ -4,13 +4,7 @@ import { useAuth } from "@/components/AuthContext";
 import { ApiError } from "@/api/client";
 import { ErrorState } from "@/components/ErrorState";
 import { BrandLockup } from "@/components/BrandLockup";
-import {
-  PlayCircle,
-  Calendar,
-  Library,
-  Users,
-  Sparkles,
-} from "lucide-react";
+import { PlayCircle, Calendar, Library, Users, Sparkles } from "lucide-react";
 
 const FEATURES = [
   {
@@ -53,7 +47,8 @@ export function LoginPage() {
     try {
       await login(email, password);
       const next = params.get("next") || "/my-shows";
-      navigate(next);
+      // `replace`, so back from the page signed in to is not this form again.
+      navigate(next, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError("Email or password is incorrect.");
@@ -73,8 +68,8 @@ export function LoginPage() {
       <div className="flex flex-col gap-6">
         <BrandLockup size="hero" />
         <p className="text-lg text-muted-foreground">
-          Track your TV shows, discover what to watch next, and keep up with
-          what your friends are bingeing.
+          Track your TV shows, discover what to watch next, and keep up with what your friends are
+          bingeing.
         </p>
         <ul className="flex flex-col gap-4">
           {FEATURES.map((f) => (
@@ -84,9 +79,7 @@ export function LoginPage() {
               </div>
               <div className="min-w-0">
                 <p className="font-medium leading-tight">{f.title}</p>
-                <p className="text-sm text-muted-foreground leading-snug">
-                  {f.description}
-                </p>
+                <p className="text-sm text-muted-foreground leading-snug">{f.description}</p>
               </div>
             </li>
           ))}

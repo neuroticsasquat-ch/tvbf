@@ -181,6 +181,12 @@ describe("MyShowsPage", () => {
       await waitFor(() => {
         expect(screen.getByText("You're now connected with @inviter_user.")).toBeInTheDocument();
       });
+      // The nav state is cleared without wiping the router's own bookkeeping,
+      // which the header's back button reads.
+      expect(window.history.replaceState).toHaveBeenCalledWith(
+        { ...window.history.state, usr: null },
+        "",
+      );
     });
 
     it("suppresses the toast when connections are empty", async () => {

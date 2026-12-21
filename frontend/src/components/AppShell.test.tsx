@@ -208,3 +208,22 @@ describe("AppShell search-running indicator (NEU-1502)", () => {
     expect(results).toHaveAttribute("aria-busy", "false");
   });
 });
+
+describe("AppShell back button", () => {
+  it("closes the search overlay first, and leaves the page on the next tap", async () => {
+    server.use(meHandler(VERIFIED_AT));
+    const user = userEvent.setup();
+    renderWithProviders(<AppShell />, { route: "/shows/1" });
+    const box = await screen.findByRole("searchbox", { name: "Search shows" });
+    await user.type(box, "fixture");
+    expect(screen.getByRole("region", { name: "Search results" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("region", { name: "Search results" })).not.toBeInTheDocument();
+    expect(box).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+  });
+});
