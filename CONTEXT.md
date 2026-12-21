@@ -175,6 +175,10 @@ _Avoid_: extra, bonus episode
 The air date of a show's most recent **regular** episode on or before today — specials excluded, future-dated episodes excluded, and `NULL` for a show with no dated regular episode. One definition everywhere it is sorted or shown: browse and search's "Last Aired" sort, My Shows' recent-activity order, Watch Next and Watched. "Today" is whichever day the reading surface is working in: a viewer's own device date on the My Shows surfaces, the server's UTC date on the catalog-wide ones. A show moves in this order without any row changing, because episodes cross into "aired" as days pass.
 _Avoid_: last air date (TMDB's own frozen field on the show, which counts specials and goes stale between deltas), latest episode
 
+**Unwatched count**:
+How many of a show's aired **regular** episodes one user has not watched — specials and future episodes excluded, so it is the gap left in the progress bar. Zero for a show that is caught up, finished, or has aired nothing yet. It belongs to a user and a show together: on a friend's library it is the friend's.
+_Avoid_: backlog, remaining episodes (reads as including episodes yet to air), episodes behind
+
 **Short query**:
 A title search none of whose tokens has three or more characters once folded — `v`, `24`, `er`, `24 h`. Too short to be looked up as a substring, so it matches the **start** of a title or AKA instead (`er` finds *ER*, `24 h` finds *24 H*). A query with at least one longer token is an ordinary substring search, and its short tokens narrow it.
 _Avoid_: stopword, minimum length

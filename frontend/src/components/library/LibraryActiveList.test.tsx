@@ -386,3 +386,43 @@ describe("LibraryActiveList row links (NEU-1190 §1)", () => {
     expect(screen.getByRole("img", { name: "Your rating: 4.0 out of 5" })).toBeInTheDocument();
   });
 });
+
+describe("LibraryActiveList unwatched sorts (NEU-3288)", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  const data = [
+    makeEntry({
+      show: makeShow({ id: 1, name: "Many" }),
+      aired_episode_count: 20,
+      watched_episode_count: 2,
+    }),
+    makeEntry({
+      show: makeShow({ id: 2, name: "Done" }),
+      aired_episode_count: 5,
+      watched_episode_count: 5,
+    }),
+    makeEntry({
+      show: makeShow({ id: 3, name: "Few" }),
+      aired_episode_count: 5,
+      watched_episode_count: 4,
+    }),
+  ];
+  const names = () => screen.getAllByRole("link").map((l) => l.textContent);
+
+  it("reorders rows by fewest unwatched, zero last, and keeps the choice on remount", () => {
+    setView("my-shows", "list");
+    window.localStorage.setItem("tvbf:sort:my-shows", "unwatched_asc");
+    const first = renderWithProviders(<LibraryActiveList data={data} isLoading={false} />);
+    expect(names()).toEqual(["Few", "Many", "Done"]);
+    first.unmount();
+    renderWithProviders(<LibraryActiveList data={data} isLoading={false} />);
+    expect(names()).toEqual(["Few", "Many", "Done"]);
+  });
+
+  it("orders most unwatched first", () => {
+    setView("my-shows", "list");
+    window.localStorage.setItem("tvbf:sort:my-shows", "unwatched_desc");
+    renderWithProviders(<LibraryActiveList data={data} isLoading={false} />);
+    expect(names()).toEqual(["Many", "Few", "Done"]);
+  });
+});

@@ -1,9 +1,12 @@
 import type { MyShowEntry, WatchedEntry } from "@/api/types";
+import { compareUnwatched } from "./unwatchedCount";
 
 export type LibrarySort =
   | "name_asc"
   | "last_watched_desc"
   | "last_aired_desc"
+  | "unwatched_desc"
+  | "unwatched_asc"
   | "premiered_asc"
   | "premiered_desc"
   | "added_desc"
@@ -15,6 +18,8 @@ export const LIBRARY_SORTS: { key: LibrarySort; label: string }[] = [
   { key: "name_asc", label: "Show Title" },
   { key: "last_watched_desc", label: "Last Watched" },
   { key: "last_aired_desc", label: "Last Aired" },
+  { key: "unwatched_desc", label: "Most Unwatched" },
+  { key: "unwatched_asc", label: "Fewest Unwatched" },
   { key: "premiered_asc", label: "Premiered First" },
   { key: "premiered_desc", label: "Premiered Last" },
   { key: "added_desc", label: "Recently Added" },
@@ -74,6 +79,10 @@ export function compareLibraryEntries(a: LibraryEntry, b: LibraryEntry, sort: Li
       return compareNullable(a.last_watched_at, b.last_watched_at, true) || tiebreak;
     case "last_aired_desc":
       return compareNullable(a.last_aired, b.last_aired, true) || tiebreak;
+    case "unwatched_desc":
+      return compareUnwatched(a, b, true) || tiebreak;
+    case "unwatched_asc":
+      return compareUnwatched(a, b, false) || tiebreak;
     case "premiered_asc":
       return compareNullable(a.show.premiered, b.show.premiered, false) || tiebreak;
     case "premiered_desc":

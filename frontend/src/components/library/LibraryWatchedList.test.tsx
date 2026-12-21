@@ -471,3 +471,17 @@ describe("LibraryWatchedList row links (NEU-1190 §1)", () => {
     expect(screen.getAllByRole("link")).toHaveLength(1);
   });
 });
+
+describe("LibraryWatchedList unwatched sorts (NEU-3288)", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it("offers Most and Fewest Unwatched, enabled", async () => {
+    renderWithProviders(
+      <LibraryWatchedList data={[makeWatched(1, "The Bear")]} isLoading={false} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Sort Watched/ }));
+    for (const label of ["Most Unwatched", "Fewest Unwatched"]) {
+      expect(await screen.findByRole("button", { name: label })).toBeEnabled();
+    }
+  });
+});
