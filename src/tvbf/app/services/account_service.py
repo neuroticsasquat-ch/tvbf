@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -246,9 +247,19 @@ async def delete_account(db: AsyncSession, *, user: User, password: str) -> None
     await db.commit()
 
 
-async def resolve_session_user(db: AsyncSession, *, session_id: str | None) -> User | None:
-    """Given a cookie value, return the User if the session is valid.
-    Touches the session and commits. Returns None if invalid."""
+@dataclass(frozen=True)
+class ResolvedSession:
+    user: User
+    # The session's expiry was just moved out, so its cookies must be re-sent.
+    renewed: bool
+
+
+async def resolve_session_user(
+    db: AsyncSession, *, session_id: str | None, ttl_days: int
+) -> ResolvedSession | None:
+    """Given a cookie value, return its user if the session is valid.
+    Touches the session, which slides its expiry, and commits. Returns None if
+    invalid."""
     if not session_id:
         return None
 
@@ -271,6 +282,6 @@ async def resolve_session_user(db: AsyncSession, *, session_id: str | None) -> U
     if user.disabled_at is not None:
         return None
 
-    await session_repo.touch(db, session_id)
+    renewed = await session_repo.touch(db, session_id, ttl_days=ttl_days)
     await db.commit()
-    return user
+    return ResolvedSession(user=user, renewed=renewed)

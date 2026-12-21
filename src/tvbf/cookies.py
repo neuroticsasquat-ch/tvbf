@@ -6,7 +6,7 @@ can clear cookies without reaching into auth's private helpers.
 
 from __future__ import annotations
 
-from fastapi import Response
+from fastapi import Request, Response
 
 from tvbf.config import Settings
 
@@ -39,6 +39,16 @@ def set_auth_cookies(
         path="/",
         domain=settings.cookie_domain,
     )
+
+
+def renew_auth_cookies(request: Request, response: Response, settings: Settings) -> None:
+    """Re-send the request's own cookie pair with a full `max_age`. The values do
+    not change: the SPA holds the CSRF token in memory, and rotating it here
+    would 403 its next write."""
+    session_id = request.cookies.get(settings.session_cookie_name)
+    csrf = request.cookies.get(settings.csrf_cookie_name)
+    if session_id and csrf:
+        set_auth_cookies(response, session_id=session_id, csrf=csrf, settings=settings)
 
 
 def clear_auth_cookies(response: Response, settings: Settings) -> None:

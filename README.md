@@ -80,7 +80,7 @@ Invite-gated. Signup requires a valid invite code (issued via the admin endpoint
 | `POST /auth/logout` | end current session |
 | `POST /auth/logout-all` | end every active session for the current user |
 
-Login attempts are rate-limited via `app.login_attempt`. Sessions live in `app.session` with `expires_at`.
+Login attempts are rate-limited via `app.login_attempt`. Sessions live in `app.session` with `expires_at`, which slides: a session ends after `SESSION_TTL_DAYS` (default 30) without use, not that long after login.
 
 ## Browse API
 

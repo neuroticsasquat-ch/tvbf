@@ -42,19 +42,24 @@ async def get_active(db: AsyncSession, session_id: str) -> Session | None:
 _TOUCH_INTERVAL = timedelta(seconds=60)
 
 
-async def touch(db: AsyncSession, session_id: str) -> None:
-    """Bump `last_seen_at` to now, but at most once per `_TOUCH_INTERVAL` per
-    session. Debouncing matters because `get_current_user` runs on every authed
-    request, and an unconditional UPDATE would write to `app.session` on every
-    page load.
+async def touch(db: AsyncSession, session_id: str, *, ttl_days: int) -> bool:
+    """Bump `last_seen_at` to now and slide `expires_at` to `ttl_days` from now,
+    but at most once per `_TOUCH_INTERVAL` per session. Debouncing matters
+    because `get_current_user` runs on every authed request, and an
+    unconditional UPDATE would write to `app.session` on every page load.
+
+    Returns whether the row was written, which is the caller's cue to renew the
+    cookies too: the row and the cookie expire together or the longer one is
+    useless. Caller commits.
     """
     now = datetime.now(UTC)
     threshold = now - _TOUCH_INTERVAL
-    await db.execute(
+    result = await db.execute(
         update(Session)
         .where(Session.id == session_id, Session.last_seen_at <= threshold)
-        .values(last_seen_at=now)
+        .values(last_seen_at=now, expires_at=now + timedelta(days=ttl_days))
     )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
 async def list_active_for_user(db: AsyncSession, user_id: UUID) -> list[Session]:

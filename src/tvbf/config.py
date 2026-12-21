@@ -281,6 +281,7 @@ class Settings(BaseSettings):
 
     session_cookie_name: str = Field(default="tvbf_session", alias="SESSION_COOKIE_NAME")
     csrf_cookie_name: str = Field(default="csrf_token", alias="CSRF_COOKIE_NAME")
+    # Sliding: counted from the session's last use, not from login.
     session_ttl_days: int = Field(default=30, alias="SESSION_TTL_DAYS")
     cookie_secure: bool = Field(default=True, alias="COOKIE_SECURE")
     cookie_samesite: str = Field(default="lax", alias="COOKIE_SAMESITE")

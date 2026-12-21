@@ -82,7 +82,7 @@ async def test_touch_session_updates_last_seen(session):
         .last_seen_at
     )
 
-    await session_repo.touch(session, sess_id)
+    await session_repo.touch(session, sess_id, ttl_days=30)
     await session.commit()
 
     after = (
