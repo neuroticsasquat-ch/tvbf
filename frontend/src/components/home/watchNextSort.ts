@@ -1,10 +1,13 @@
 import type { WatchNextEntry, WatchNextSort } from "@/api/types";
+import { compareUnwatched } from "./unwatchedCount";
 
 export const WATCH_NEXT_SORTS: { key: WatchNextSort; label: string }[] = [
   { key: "last_aired_desc", label: "Last Aired" },
   { key: "last_watched_desc", label: "Last Watched" },
   { key: "oldest_unwatched_asc", label: "Oldest Unwatched" },
   { key: "newest_unwatched_desc", label: "Newest Unwatched" },
+  { key: "unwatched_desc", label: "Most Unwatched" },
+  { key: "unwatched_asc", label: "Fewest Unwatched" },
   { key: "added_desc", label: "Recently Added" },
   { key: "name_asc", label: "Show Title" },
 ];
@@ -38,6 +41,10 @@ export function compareWatchNextEntries(
       return cmpNullable(a.episode.airdate, b.episode.airdate, false) || tiebreak;
     case "newest_unwatched_desc":
       return cmpNullable(a.episode.airdate, b.episode.airdate, true) || tiebreak;
+    case "unwatched_desc":
+      return compareUnwatched(a, b, true) || tiebreak;
+    case "unwatched_asc":
+      return compareUnwatched(a, b, false) || tiebreak;
     case "added_desc":
       return cmpNullable(a.added_at, b.added_at, true) || tiebreak;
     case "name_asc":

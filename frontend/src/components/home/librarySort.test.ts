@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MyShowEntry, ShowSummary } from "@/api/types";
+import type { MyShowEntry, ShowSummary, WatchedEntry } from "@/api/types";
 import { compareLibraryEntries, type LibraryEntry } from "./librarySort";
 
 function makeShow(name: string): ShowSummary {
@@ -73,5 +73,52 @@ describe("compareLibraryEntries — my_rating sort", () => {
     const entries = [makeEntry("Bravo", null), makeEntry("Alpha", 2), makeEntry("Charlie", null)];
     expect(sortBy(entries, "my_rating_desc")).toEqual(["Alpha", "Bravo", "Charlie"]);
     expect(sortBy(entries, "my_rating_asc")).toEqual(["Alpha", "Bravo", "Charlie"]);
+  });
+});
+
+function counted(name: string, aired: number, watched: number): MyShowEntry {
+  return { ...makeEntry(name), aired_episode_count: aired, watched_episode_count: watched };
+}
+
+describe("compareLibraryEntries — unwatched sorts", () => {
+  const run = (entries: LibraryEntry[], sort: "unwatched_desc" | "unwatched_asc") =>
+    [...entries].sort((a, b) => compareLibraryEntries(a, b, sort)).map((e) => e.show.name);
+
+  const entries = [
+    counted("Zero", 5, 5),
+    counted("One", 5, 4),
+    counted("Five", 9, 4),
+    counted("Twelve", 12, 0),
+  ];
+
+  it("unwatched_desc is most first, zero last", () => {
+    expect(run(entries, "unwatched_desc")).toEqual(["Twelve", "Five", "One", "Zero"]);
+  });
+
+  it("unwatched_asc is fewest first, zero still last", () => {
+    expect(run(entries, "unwatched_asc")).toEqual(["One", "Five", "Twelve", "Zero"]);
+  });
+
+  it("breaks equal counts, and orders several zeros, by title in both directions", () => {
+    const tied = [
+      counted("Charlie", 3, 3),
+      counted("Bravo", 6, 3),
+      counted("Alpha", 9, 6),
+      counted("Delta", 0, 0),
+    ];
+    expect(run(tied, "unwatched_desc")).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+    expect(run(tied, "unwatched_asc")).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+  });
+
+  it("sorts the Watched row shape", () => {
+    const watched = (name: string, aired: number, w: number): WatchedEntry =>
+      ({
+        ...makeEntry(name),
+        aired_episode_count: aired,
+        watched_episode_count: w,
+      }) as unknown as WatchedEntry;
+    expect(
+      run([watched("A", 4, 4), watched("B", 4, 1), watched("C", 4, 3)], "unwatched_desc"),
+    ).toEqual(["B", "C", "A"]);
   });
 });

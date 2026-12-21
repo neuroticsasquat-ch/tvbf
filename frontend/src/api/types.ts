@@ -61,6 +61,8 @@ export type WatchNextSort =
   | "last_watched_desc"
   | "oldest_unwatched_asc"
   | "newest_unwatched_desc"
+  | "unwatched_desc"
+  | "unwatched_asc"
   | "added_desc"
   | "name_asc";
 export type UpcomingSort = "airdate_asc" | "airdate_desc" | "added_desc" | "name_asc" | "name_desc";
