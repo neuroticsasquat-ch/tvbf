@@ -661,13 +661,18 @@ async def test_delete_account_wrong_password_raises_and_keeps_user(session, make
 
 @pytest.mark.asyncio
 async def test_resolve_session_user_returns_none_for_missing_cookie(session):
-    assert await account_service.resolve_session_user(session, session_id=None) is None
-    assert await account_service.resolve_session_user(session, session_id="") is None
+    assert await account_service.resolve_session_user(session, session_id=None, ttl_days=30) is None
+    assert await account_service.resolve_session_user(session, session_id="", ttl_days=30) is None
 
 
 @pytest.mark.asyncio
 async def test_resolve_session_user_returns_none_for_unknown_session(session):
-    assert await account_service.resolve_session_user(session, session_id="does-not-exist") is None
+    assert (
+        await account_service.resolve_session_user(
+            session, session_id="does-not-exist", ttl_days=30
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -688,9 +693,9 @@ async def test_resolve_session_user_returns_user_and_touches_session(session, ma
         .last_seen_at
     )
 
-    resolved = await account_service.resolve_session_user(session, session_id=sess_id)
+    resolved = await account_service.resolve_session_user(session, session_id=sess_id, ttl_days=30)
     assert resolved is not None
-    assert resolved.id == user.id
+    assert resolved.user.id == user.id
 
     after = (
         (
@@ -719,7 +724,9 @@ async def test_resolve_session_user_returns_none_for_expired_session(session, ma
     session.add(expired)
     await session.commit()
 
-    assert await account_service.resolve_session_user(session, session_id=sess_id) is None
+    assert (
+        await account_service.resolve_session_user(session, session_id=sess_id, ttl_days=30) is None
+    )
 
 
 @pytest.mark.asyncio
@@ -743,4 +750,6 @@ async def test_resolve_session_user_returns_none_when_user_was_deleted(session, 
     await session.commit()
 
     # Session row is gone (cascade); the service returns None either way.
-    assert await account_service.resolve_session_user(session, session_id=sess_id) is None
+    assert (
+        await account_service.resolve_session_user(session, session_id=sess_id, ttl_days=30) is None
+    )

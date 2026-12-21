@@ -1,11 +1,12 @@
 from collections.abc import AsyncIterator
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.models import User
 from tvbf.app.services import account_service
 from tvbf.config import Settings, get_settings
+from tvbf.cookies import renew_auth_cookies
 from tvbf.db import SessionLocal
 from tvbf.integrations.linear import LinearClient
 
@@ -38,14 +39,21 @@ async def require_csrf(
 
 async def get_current_user(
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> User:
     sess_id = request.cookies.get(settings.session_cookie_name)
-    user = await account_service.resolve_session_user(db, session_id=sess_id)
-    if user is None:
+    resolved = await account_service.resolve_session_user(
+        db, session_id=sess_id, ttl_days=settings.session_ttl_days
+    )
+    if resolved is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="auth_required")
-    return user
+    # Runs before the route, so a route that clears or replaces the cookies
+    # appends its own Set-Cookie after this one, and the browser keeps the last.
+    if resolved.renewed:
+        renew_auth_cookies(request, response, settings)
+    return resolved.user
 
 
 def require_admin_user(user: User = Depends(get_current_user)) -> User:

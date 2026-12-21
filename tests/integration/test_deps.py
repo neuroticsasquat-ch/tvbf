@@ -4,7 +4,7 @@
 """
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
 from tvbf.app.services import account_service
 from tvbf.config import get_settings
@@ -34,7 +34,7 @@ async def test_get_current_user_raises_401_when_no_session_cookie(session):
     request = _request_with_cookies({})
     settings = get_settings()
     with pytest.raises(HTTPException) as ei:
-        await get_current_user(request, db=session, settings=settings)
+        await get_current_user(request, Response(), db=session, settings=settings)
     assert ei.value.status_code == 401
     assert ei.value.detail == "auth_required"
 
@@ -44,7 +44,7 @@ async def test_get_current_user_raises_401_for_unknown_session(session):
     request = _request_with_cookies({"tvbf_session": "does-not-exist"})
     settings = get_settings()
     with pytest.raises(HTTPException) as ei:
-        await get_current_user(request, db=session, settings=settings)
+        await get_current_user(request, Response(), db=session, settings=settings)
     assert ei.value.status_code == 401
 
 
@@ -61,5 +61,5 @@ async def test_get_current_user_returns_user_for_valid_session(session, make_use
     )
     request = _request_with_cookies({"tvbf_session": sess_id})
     settings = get_settings()
-    resolved = await get_current_user(request, db=session, settings=settings)
+    resolved = await get_current_user(request, Response(), db=session, settings=settings)
     assert resolved.id == user.id

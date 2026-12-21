@@ -116,7 +116,7 @@ async def test_touch_is_a_noop_within_the_debounce_window(make_user, session):
     original = row.last_seen_at
 
     # Second touch within the same minute must not bump last_seen_at.
-    await session_repo.touch(session, sess_id)
+    assert await session_repo.touch(session, sess_id, ttl_days=30) is False
     await session.commit()
 
     row = (
@@ -153,7 +153,7 @@ async def test_touch_updates_after_debounce_window(make_user, session):
         .last_seen_at
     )
 
-    await session_repo.touch(session, sess_id)
+    assert await session_repo.touch(session, sess_id, ttl_days=30) is True
     await session.commit()
 
     row = (
@@ -162,3 +162,85 @@ async def test_touch_updates_after_debounce_window(make_user, session):
         )
     ).scalar_one()
     assert row.last_seen_at > backdated
+
+
+# ---------------------------------------------------------------------------
+# Sliding expiry
+# ---------------------------------------------------------------------------
+
+_THIRTY_DAYS = 30 * 86400
+
+
+async def _age_session(session, user_id, *, idle: timedelta, expires_in: timedelta) -> None:
+    now = datetime.now(UTC)
+    await session.execute(
+        update(Session)
+        .where(Session.user_id == user_id)
+        .values(last_seen_at=now - idle, expires_at=now + expires_in)
+    )
+    await session.commit()
+
+
+async def _load(session, user_id) -> Session:
+    return (
+        await session.execute(
+            select(Session)
+            .where(Session.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/me", "/genres"])
+async def test_using_the_app_restarts_the_30_days(authed_client, session, path):
+    me = authed_client.user
+    await _age_session(session, me.id, idle=timedelta(days=29), expires_in=timedelta(days=1))
+
+    r = await authed_client.get(path)
+
+    assert r.status_code == 200
+    row = await _load(session, me.id)
+    assert row.expires_at > datetime.now(UTC) + timedelta(days=29, hours=23)
+    # Both cookies come back with the values the browser already holds.
+    csrf = authed_client.headers["X-CSRF-Token"]
+    renewed = r.headers.get_list("set-cookie")
+    assert len(renewed) == 2
+    for pair in (f"tvbf_session={row.id};", f"csrf_token={csrf};"):
+        [header] = [h for h in renewed if h.startswith(pair)]
+        assert f"Max-Age={_THIRTY_DAYS};" in header
+
+
+@pytest.mark.asyncio
+async def test_a_session_seen_within_the_minute_is_not_renewed_again(authed_client):
+    r = await authed_client.get("/me")
+    assert r.status_code == 200
+    assert "set-cookie" not in r.headers
+
+
+@pytest.mark.asyncio
+async def test_an_expired_session_is_not_revived(authed_client, session):
+    me = authed_client.user
+    await _age_session(session, me.id, idle=timedelta(days=30), expires_in=timedelta(seconds=-1))
+
+    r = await authed_client.get("/me")
+
+    assert r.status_code == 401
+    assert "set-cookie" not in r.headers
+    assert (await _load(session, me.id)).expires_at < datetime.now(UTC)
+
+
+@pytest.mark.asyncio
+async def test_revoking_the_current_session_outranks_its_renewal(authed_client, session):
+    """The same request renews and then clears. A browser applies Set-Cookie in
+    order, so the clearing pair has to come last."""
+    me = authed_client.user
+    await _age_session(session, me.id, idle=timedelta(days=1), expires_in=timedelta(days=5))
+    current_id = (await _load(session, me.id)).id
+
+    r = await authed_client.delete(f"/me/sessions/{current_id}")
+
+    assert r.status_code == 204
+    headers = r.headers.get_list("set-cookie")
+    for name in ("tvbf_session=", "csrf_token="):
+        assert "Max-Age=0" in [h for h in headers if h.startswith(name)][-1]
