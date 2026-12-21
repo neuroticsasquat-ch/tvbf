@@ -76,6 +76,7 @@ frontend/src/
                        # SearchOverlay's show sort defaults to Popularity (`-popularity`), persisted under `search-sort-v2` (NEU-1513)
     EpisodeWatchCheckbox.tsx, SeasonWatchCheckbox.tsx, ShowWatchCheckbox.tsx
     ShowCard.tsx, ShowList.tsx, ShowGrid.tsx, MyShowCard.tsx, NextEpisodeCard.tsx
+    BackButton.tsx     # the header's back chevron, on every page but the five tabs and /login: an installed PWA has no browser toolbar. Goes back through history (`history.state.idx`, so never wipe that state), or to the page's parent when the app was opened on it; closes the search overlay first
     BrandLockup.tsx    # the mark + wordmark, header and hero sizes; the only place either is drawn (NEU-1509)
     WhereToWatch.tsx   # the show page's "Where to watch" section (NEU-1061), between "Your rating" and the friend strip; carries the per-item JustWatch credit TMDB's terms require, so it cannot render without it; logo bundled at public/justwatch-logo.svg
     RecommendationReason.tsx # the show page's bold, thumbs-up "Recommended for you" header above Where to watch, with a "Because you liked X, Y and Z" line under it when there are anchors; signed-in only, nothing when not on the grid (NEU-3033); its query key starts with "me-recommendations" so the grid's invalidations refresh it
