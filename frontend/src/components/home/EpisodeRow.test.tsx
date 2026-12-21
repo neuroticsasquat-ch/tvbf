@@ -54,27 +54,24 @@ describe("EpisodeRow (NEU-1189 AC 3)", () => {
     expect(images).not.toContain("https://img.example/still.jpg");
   });
 
-  it("links the poster to the show and the episode text to the episode", () => {
-    renderWithProviders(<EpisodeRow show={SHOW} episode={EPISODE} />);
-    // The poster's accessible name is the show's, so its destination has to be
-    // the show's too.
-    expect(screen.getByRole("link", { name: "Slow Horses" })).toHaveAttribute("href", "/shows/7");
-    expect(screen.getByRole("link", { name: /Hard Landing/ })).toHaveAttribute(
-      "href",
-      "/episodes/55",
-    );
+  it("exposes one link, to the episode, covering the poster and the text", () => {
+    const { container } = renderWithProviders(<EpisodeRow show={SHOW} episode={EPISODE} />);
+    // Everything on the card but the action goes to the episode; the poster is
+    // presentational and sits inside that link rather than linking to the show.
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/episodes/55");
+    expect(links[0]).toContainElement(container.querySelector("[data-show-poster]"));
+    expect(links[0]).toHaveTextContent("Hard Landing");
   });
 
-  it("keeps both links, and is exempt from the one-link-per-row collapse", () => {
-    // NEU-1190 AC 2, and the tripwire against a later tidy-up. The four rows
-    // that collapsed had two links with the *same* accessible name to the
-    // *same* destination. This row's differ on both counts, so collapsing it
-    // would delete the only keyboard route from here to the show page in
-    // exchange for a tab stop that confused nobody (§1.2).
-    renderWithProviders(<EpisodeRow show={SHOW} episode={EPISODE} />);
-    const links = screen.getAllByRole("link");
-    expect(links).toHaveLength(2);
-    expect(new Set(links.map((l) => l.getAttribute("href"))).size).toBe(2);
+  it("keeps the action outside the episode link", () => {
+    renderWithProviders(
+      <EpisodeRow show={SHOW} episode={EPISODE} action={<button type="button">Watched</button>} />,
+    );
+    expect(screen.getByRole("link")).not.toContainElement(
+      screen.getByRole("button", { name: "Watched" }),
+    );
   });
 
   it("carries the episode's number, title and airdate", () => {
