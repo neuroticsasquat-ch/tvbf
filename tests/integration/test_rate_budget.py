@@ -133,52 +133,26 @@ async def test_a_waiting_acquirer_does_not_hold_the_row_lock(
 async def test_refill_is_time_based_and_capped_at_capacity(bucket, factory, empty_buckets):
     """Idle time is credited, and only up to capacity.
 
-    **The floor here is derived, not tuned, and two earlier attempts at it were
-    tuned.** Refill is computed from `clock_timestamp()`, so the round trips
-    *inside* a measurement credit tokens as they go — which means any assertion
-    timing one span in isolation has its deficit eaten by however slow the span
-    before it was, and gets *more* likely to fail the slower the machine is.
-    That is backwards for a floor, and it failed on CI twice: once timing a
-    single acquisition (0.044s against 0.05), then once timing the second burst
-    alone (0.247s against 0.25).
+    Read off the stored balance, never off a clock. This test used to time its
+    acquisitions, and failed on CI four times because round trips on a loaded
+    runner are part of any span it can time. Its last ceiling, 0.40s, was also
+    too wide to catch the 0.3s wait it was there to catch.
 
-    The stable statement is a conservation one, over the whole window. Six
-    tokens are taken from a bucket holding three, so three must be refilled at
-    10/sec however the time is distributed between waiting and round trips:
-    `3 + 10 * elapsed >= 6`, i.e. **elapsed >= 0.3s exactly**, with round trips
-    only ever adding to it. Uncapped refill would have banked ten tokens during
-    the idle and handed over all six for nothing.
+    The balance answers both halves at once. After the idle, a full bucket of
+    three less the one token taken is exactly two, however slow the machine is.
+    Uncredited idle time would leave under one, and an uncapped refill at least
+    four.
     """
     # 10/sec, capacity 3
     limiter = DatabaseRateLimiter(bucket, Budget(3, 0.3), session_factory=factory)
     for _ in range(3):
         await limiter.acquire()
 
-    # Idle for a full second: 10 tokens' worth of refill against a cap of 3.
-    await asyncio.sleep(1.0)
+    # At least five tokens' worth of refill against a cap of three.
+    await asyncio.sleep(0.5)
+    await limiter.acquire()
 
-    start = time.monotonic()
-
-    # Capacity was banked during the idle, so these three cost no waiting at
-    # all. Had the elapsed time not been credited they would have cost 0.3s.
-    # This is the one ceiling in the test. Three round trips measured at 0.31s
-    # on a loaded GH runner — raised from 0.25 to 0.40 after the third such CI
-    # failure.
-    for _ in range(3):
-        await limiter.acquire()
-    banked = time.monotonic() - start
-    assert banked < 0.40, (
-        f"a burst of capacity took {banked:.2f}s — refill is not crediting elapsed time"
-    )
-
-    # Three more, measured from the same start: six tokens out of a bucket that
-    # held three means three refilled, which cannot happen in under 0.3s.
-    for _ in range(3):
-        await limiter.acquire()
-    total = time.monotonic() - start
-    assert total >= 0.29, (
-        f"six tokens out of a bucket of three took {total:.2f}s — refill is not capped at capacity"
-    )
+    assert await _tokens(empty_buckets, bucket) == 2.0
 
 
 async def test_a_lease_is_deducted_before_any_of_it_is_spent(factory, empty_buckets):
