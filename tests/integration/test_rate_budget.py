@@ -91,16 +91,14 @@ async def test_separate_sources_do_not_share_a_budget(factory, empty_buckets):
     await tvmaze.acquire()  # drains the TV Maze bucket for the next 10 seconds
 
     second = DatabaseRateLimiter(other, Budget(1, 10.0), session_factory=factory)
-    start = time.monotonic()
-    await second.acquire()
-    elapsed = time.monotonic() - start
-
-    assert elapsed < 0.5, f"the second source waited {elapsed:.2f}s — the buckets are shared"
+    # A shared bucket would make this wait out the 10 seconds.
+    async with asyncio.timeout(5):
+        await second.acquire()
 
 
 @ALL_BUCKETS
 async def test_a_waiting_acquirer_does_not_hold_the_row_lock(
-    bucket, factory, empty_buckets, test_engine
+    bucket, factory, empty_buckets, test_engine, monkeypatch
 ):
     """The single easiest way to get this wrong.
 
@@ -108,25 +106,39 @@ async def test_a_waiting_acquirer_does_not_hold_the_row_lock(
     other process blocks on the row for the full wait, and lock timeouts start
     surfacing as job failures. `FOR UPDATE NOWAIT` raises immediately if the row
     is locked, so it answers the question without a timing guess.
+
+    The waiter is held inside its sleep for the same reason. Sleeping here for
+    "long enough" instead caught it mid-transaction on a slow CI runner, holding
+    the lock it is allowed to hold.
     """
-    limiter = DatabaseRateLimiter(bucket, Budget(1, 1.0), session_factory=factory)
-    await limiter.acquire()  # drains the bucket
+    limiter = DatabaseRateLimiter(bucket, Budget(1, 60.0), session_factory=factory)
+    await limiter.acquire()  # drains the bucket for the next minute
+
+    asleep = asyncio.Event()
+
+    async def sleep_until_cancelled(_delay: float) -> None:
+        asleep.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("tvbf.rate_budget.asyncio.sleep", sleep_until_cancelled)
 
     waiting = asyncio.create_task(limiter.acquire())
-    await asyncio.sleep(0.2)  # long enough that it is inside its sleep
-    assert not waiting.done()
+    try:
+        async with asyncio.timeout(10):
+            await asleep.wait()
 
-    async with test_engine.connect() as conn:
-        await conn.execute(
-            text(
-                f"SELECT tokens FROM {bucket.table} "
-                f"WHERE {bucket.key_column} = :key FOR UPDATE NOWAIT"
-            ),
-            {"key": bucket.key},
-        )
-        await conn.rollback()
-
-    await waiting
+        async with test_engine.connect() as conn:
+            await conn.execute(
+                text(
+                    f"SELECT tokens FROM {bucket.table} "
+                    f"WHERE {bucket.key_column} = :key FOR UPDATE NOWAIT"
+                ),
+                {"key": bucket.key},
+            )
+            await conn.rollback()
+    finally:
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
 
 
 @ALL_BUCKETS
@@ -188,7 +200,12 @@ async def test_an_abandoned_lease_does_not_over_issue(factory, empty_buckets):
     `doomed` stands in for the dead process: nothing releases its remainder,
     because there is no release path to call. `survivor` is what any other
     process would see, and what it sees is a bucket four tokens lighter.
+
+    The clock starts before the first acquisition, so the floor is exact: seven
+    tokens out of a bucket of six need one second of refill, and round trips
+    only add to it.
     """
+    start = time.monotonic()
     doomed = DatabaseRateLimiter(  # 1/sec
         TVMAZE_BUCKET, Budget(6, 6.0, lease=5), session_factory=factory
     )
@@ -199,8 +216,6 @@ async def test_an_abandoned_lease_does_not_over_issue(factory, empty_buckets):
         "the abandoned block is still in the row — it was never deducted"
     )
     await survivor.acquire()  # the single token the abandoned lease left behind
-
-    start = time.monotonic()
     await survivor.acquire()
     elapsed = time.monotonic() - start
     assert elapsed >= 0.8, (
@@ -217,11 +232,9 @@ async def test_a_block_larger_than_the_bucket_holds_is_granted_short(factory, em
     """
     limiter = DatabaseRateLimiter(TVMAZE_BUCKET, Budget(3, 0.3, lease=25), session_factory=factory)
 
-    start = time.monotonic()
-    await limiter.acquire()
-    elapsed = time.monotonic() - start
-
-    assert elapsed < 0.2, f"a lease of 25 against a capacity-3 bucket waited {elapsed:.2f}s"
+    # Holding out for all 25 would never return.
+    async with asyncio.timeout(5):
+        await limiter.acquire()
     assert await _tokens(empty_buckets, TVMAZE_BUCKET) == 0.0
 
 
