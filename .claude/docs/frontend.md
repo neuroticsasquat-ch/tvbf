@@ -77,7 +77,7 @@ frontend/src/
     EpisodeWatchCheckbox.tsx, SeasonWatchCheckbox.tsx, ShowWatchCheckbox.tsx
     ShowCard.tsx, ShowList.tsx, ShowGrid.tsx, MyShowCard.tsx, NextEpisodeCard.tsx
     BackButton.tsx     # the header's back chevron, on every page but the five tabs and /login: an installed PWA has no browser toolbar. Goes back through history (`history.state.idx`, so never wipe that state), or to the page's parent when the app was opened on it; closes the search overlay first
-    BrandLockup.tsx    # the mark + wordmark, header and hero sizes; the only place either is drawn (NEU-1509)
+    BrandLockup.tsx    # the mark + wordmark, header and hero sizes; the only place the app draws either (NEU-1509). The share image draws its own copy, in scripts/og_image.py (NEU-3490)
     WhereToWatch.tsx   # the show page's "Where to watch" section (NEU-1061), between "Your rating" and the friend strip; carries the per-item JustWatch credit TMDB's terms require, so it cannot render without it; logo bundled at public/justwatch-logo.svg
     RecommendationReason.tsx # the show page's bold, thumbs-up "Recommended for you" header above Where to watch, with a "Because you liked X, Y and Z" line under it when there are anchors; signed-in only, nothing when not on the grid (NEU-3033); its query key starts with "me-recommendations" so the grid's invalidations refresh it
     UserIdentity.tsx   # the display-name-over-handle pairing, for every surface drawing a person as an entity (NEU-1169)
@@ -135,6 +135,12 @@ frontend/images/
   have settled for that query — the debounce window plus `isPending` / `isPlaceholderData`, and
   deliberately **not** `isFetching`, which also goes true while an add/remove refetches `["shows"]`
   (NEU-1192) with nothing typed.
+- **The link-preview tags are static in `index.html`, so every path gets the same card (NEU-3490).**
+  The SPA fallback answers every address with that one file. There is no `og:url`, because a fixed
+  one would tell a preview fetcher that every deep link is the home page; without it the fetcher uses
+  the address that was shared. The picture is `public/og-image.png`, which
+  `scripts/generate-og-image.sh` draws from `scripts/og_image.py`: after changing the tagline, the
+  mark or the wordmark, re-run the shell script and commit the PNG.
 - **No secrets in the SPA.** Everything shipped to the browser is public. `ADMIN_TOKEN` stays server-to-server.
 - **Tailwind v4** uses `@theme` + `@plugin "..."` blocks. shadcn theme requires `popover` / `accent` / `card` / `input` / `ring` color tokens defined in the theme block.
 - **Vitest + jsdom** needs `ResizeObserver` and pointer-capture polyfills (already in `src/test/setup.ts`). Tests use MSW handlers from `src/test/msw/handlers.ts`.

@@ -409,6 +409,14 @@ _Avoid_: title, site name, logotype
 The mark and the wordmark drawn together, in one of a fixed set of sizes. The header and the login hero each show one.
 _Avoid_: logo, banner, header brand
 
+**Share image**:
+The one picture a link preview of the site shows: a lockup over the tagline, on the page's background. Every link to the site shows the same one.
+_Avoid_: OG image, social card, preview image, banner
+
+**Tagline**:
+The two-sentence pitch drawn on the share image: "Track your shows. See what your friends are bingeing." It is not the longer sentence on the login page, which is also what a link preview shows as its description.
+_Avoid_: slogan, strapline, description
+
 **Brand amber**:
 The one accent colour the brand owns, used by the mark and by the wordmark's "TV" and nowhere else.
 _Avoid_: primary, accent, orange, gold
