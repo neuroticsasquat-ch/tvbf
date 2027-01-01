@@ -1,16 +1,17 @@
 #!/bin/sh
-# Regenerates public/og-image.png, the share image a link preview shows (NEU-3490).
+# Regenerates public/og-image-2.png, the share image a link preview shows (NEU-3490).
 #
 # One-off: the PNG is committed and nothing runs this at build time. Re-run it
 # after changing the tagline or the layout (both in og_image.py) or the mark
-# (public/favicon.svg), and commit the PNG.
+# (public/favicon.svg), and commit the PNG. Give a changed picture a new file
+# name here, in index.html and in manifest.test.ts: previews cache by address.
 #
 # It needs Docker and a running tvbf-frontend container (`task up`), whose
 # node_modules hold the Manrope file the site ships.
 set -eu
 cd "$(dirname "$0")/.."
 
-out=public/og-image.png
+out=public/og-image-2.png
 trap 'rm -f "$out.tmp"' EXIT
 
 # The host shell writes the file, so it belongs to whoever runs this, under

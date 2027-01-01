@@ -35,8 +35,8 @@ Measured 2027-01-01.
   disallows 30-odd training crawlers. None of the preview fetchers is among
   them.
 - A path that names no file answers `200 text/html` through the SPA fallback:
-  `https://app.tvbingefriend.com/og-image.png` does today. A wrong file name in
-  `og:image` therefore fails silently.
+  `https://app.tvbingefriend.com/og-image.png` did before this ticket. A wrong
+  file name in `og:image` therefore fails silently.
 - A PNG in `frontend/public/` is served as `image/png` with
   `cache-control: public, max-age=0, must-revalidate` (`/icon-512.png`).
 - The production origin is `https://app.tvbingefriend.com`
@@ -50,6 +50,9 @@ Measured 2027-01-01.
   font). fontconfig registers that file as `Manrope ExtraLight`, and
   `rsvg-convert` in `alpine:3` drew text set in it as empty boxes. Text in the
   share image therefore cannot be left as SVG `<text>`.
+- Slack's card, seen on production the same day, shows only the image's middle
+  square, x 285 to 915. The first layout was about 950 px wide, so it lost most
+  of the mark and both ends of the text.
 - `frontend/scripts/generate-icons.sh` predates the new logo (last changed by
   NEU-1482). It strips the first and last line of `public/favicon.svg`, which
   is one line today, so it would overwrite the five icon PNGs with empty tiles.
@@ -68,7 +71,7 @@ Added to `<head>` in `frontend/index.html`, after the existing metas:
 | `meta property="og:site_name"` | TV BingeFriend |
 | `meta property="og:title"` | TV BingeFriend |
 | `meta property="og:description"` | the same sentence as `description` |
-| `meta property="og:image"` | `https://app.tvbingefriend.com/og-image.png` |
+| `meta property="og:image"` | `https://app.tvbingefriend.com/og-image-2.png` |
 | `meta property="og:image:width"` | `1200` |
 | `meta property="og:image:height"` | `630` |
 | `meta property="og:image:alt"` | TV BingeFriend. Track your shows. See what your friends are bingeing. |
@@ -91,18 +94,26 @@ Added to `<head>` in `frontend/index.html`, after the existing metas:
 
 ### 3.2 The share image
 
-`frontend/public/og-image.png`, 1200×630. Tom chose this layout from rendered
-drafts on 2027-01-01:
+`frontend/public/og-image-2.png`, 1200×630. Tom chose this layout from a
+rendered draft on 2027-01-01, after the first one shipped and Slack cropped it
+(§2). Everything is centred horizontally and fits the middle 630×630:
 
 - Background `#0f1729`, the whole canvas.
-- **The lockup**, centred horizontally, its vertical centre at y = 205. The
-  mark is drawn at 1.35× its 148×136 units (about 200×184 px). The wordmark
-  follows after a 36 px gap, at 104 px, its baseline at y ≈ 241. "TV" is 600
-  weight in `#f5a524`. "Binge" is 600 and "Friend" is 300, both `#f8fafc`.
-  Letter-spacing is −0.01em, as `BrandLockup` sets it.
-- **The tagline**, on two centred lines under it: "Track your shows." with its
-  baseline at y = 432 and "See what your friends are bingeing." at y = 510.
-  Both are Manrope 600 at 58 px in `#94a3b8`, the app's muted foreground.
+- **The mark**, its vertical centre at y = 160, drawn at 1.45× its 148×136
+  units (about 215×197 px).
+- **The wordmark** under it, at 82 px, its baseline at y = 355, about 557 px
+  wide. "TV" is 600 weight in `#f5a524`. "Binge" is 600 and "Friend" is 300,
+  both `#f8fafc`. Letter-spacing is −0.01em, as `BrandLockup` sets it.
+- **The tagline**, on three lines: "Track your shows." at y = 441, "See what
+  your friends" at y = 499 and "are bingeing." at y = 557. All are Manrope 600
+  at 46 px in `#94a3b8`, the app's muted foreground.
+
+**The first layout is superseded.** `og-image.png` had the mark beside a 104 px
+wordmark, over a two-line tagline at 58 px. It read larger at full width, and
+Slack cut it off at both sides.
+
+**A changed picture gets a new file name**, because a preview is cached by the
+image's address.
 
 The tagline is in the image because a text message shows the image, the title
 and the domain, and never the description. Rejected: the lockup alone, which
@@ -130,7 +141,7 @@ What the pair does:
    copied into the script: `BrandLockup` already holds one copy, and a third
    would drift.
 4. Pipes the SVG through `rsvg-convert -w 1200 -h 630` in `alpine:3` and
-   redirects the PNG into `public/og-image.png` **on the host side of the
+   redirects the PNG into `public/og-image-2.png` **on the host side of the
    pipe**.
 
 The appendix holds the script that produced the approved draft. The versions
@@ -165,8 +176,8 @@ named `declares the link-preview tags`:
 
 - every tag in §3.1 is present with its value;
 - `description` and `og:description` are equal;
-- `og:image` is `https://app.tvbingefriend.com/og-image.png`, and
-  `pngSize("/og-image.png")` is `1200x630`, which also proves the file exists;
+- `og:image` is `https://app.tvbingefriend.com/og-image-2.png`, and
+  `pngSize("/og-image-2.png")` is `1200x630`, which also proves the file exists;
 - there is no `meta[property="og:url"]`, so the §3.1 decision is not undone by
   someone tidying up.
 
@@ -178,14 +189,14 @@ files only: no render, no network.
 - `CONTEXT.md` § Brand gained **Share image** and **Tagline** with this spec.
 - `.claude/docs/frontend.md` § Conventions gains one bullet: the link-preview
   tags are static in `index.html`, every path gets the same card, there is no
-  `og:url` and why, and `public/og-image.png` comes from
+  `og:url` and why, and `public/og-image-2.png` comes from
   `scripts/generate-og-image.sh`.
 
 ## 4. Acceptance criteria
 
 1. `task fe:test -- src/manifest.test.ts` passes, including
    `declares the link-preview tags`.
-2. `frontend/public/og-image.png` is a 1200×630 PNG that matches §3.2, and
+2. `frontend/public/og-image-2.png` is a 1200×630 PNG that matches §3.2, and
    running `frontend/scripts/generate-og-image.sh` reproduces it.
 3. `frontend/scripts/generate-icons.sh` no longer exists, and
    `grep -rn generate-icons` over the repo, `node_modules` aside, finds only
@@ -196,12 +207,12 @@ files only: no render, no network.
 5. After the deploy,
    `curl -s https://app.tvbingefriend.com/ | grep -c 'name="description"'`
    prints `1`.
-6. After the deploy, `curl -sI https://app.tvbingefriend.com/og-image.png`
+6. After the deploy, `curl -sI https://app.tvbingefriend.com/og-image-2.png`
    answers `200` with `content-type: image/png`.
-7. `https://app.tvbingefriend.com/?v=neu-3490` pasted into a text message and
+7. `https://app.tvbingefriend.com/?v=neu-3490-2` pasted into a text message and
    into Slack shows a card with the title and the share image. Slack also
    shows the description.
-8. `https://app.tvbingefriend.com/login?v=neu-3490` pasted the same way shows
+8. `https://app.tvbingefriend.com/login?v=neu-3490-2` pasted the same way shows
    the same card and opens the login page, not the home page.
 
 ## 5. Verification
@@ -229,8 +240,8 @@ schedule.
 
 ## Appendix: the draft generator
 
-The script that drew the approved draft, cut down to the chosen layout. It
-takes the font file, then a file holding the mark's inner group.
+The script that drew the first approved draft, before the stacked layout (§3.2)
+replaced it. It takes the font file, then a file holding the mark's inner group.
 `og_image.py` starts from this and reads the mark out of `favicon.svg` itself.
 
 ```python

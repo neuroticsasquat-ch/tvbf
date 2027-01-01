@@ -22,15 +22,18 @@ WIDTH, HEIGHT = 1200, 630
 AMBER, FG, MUTED, BG = "#f5a524", "#f8fafc", "#94a3b8", "#0f1729"
 TRACKING = -0.01  # em, as BrandLockup sets it
 
-# The mark's own units: its body spans x 6-154 and y 0-136.
-MARK_WIDTH, MARK_CENTRE = 148, (80, 68)
-MARK_SCALE = 1.35
+# The centre of the mark in its own units: it spans x 6-154 and y 0-136.
+MARK_CENTRE = (80, 68)
+
+# Everything is stacked and centred to fit the middle 630x630, because Slack
+# shows only that square.
+MARK_SCALE, MARK_Y = 1.45, 160
 
 WORDMARK = [("TV", 600, AMBER), (" ", 600, FG), ("Binge", 600, FG), ("Friend", 300, FG)]
-WORDMARK_SIZE, GAP, LOCKUP_Y = 104, 36, 205
+WORDMARK_SIZE, WORDMARK_BASELINE = 82, 355
 
-TAGLINE = [("Track your shows.", 432), ("See what your friends are bingeing.", 510)]
-TAGLINE_SIZE = 58
+TAGLINE = [("Track your shows.", 441), ("See what your friends", 499), ("are bingeing.", 557)]
+TAGLINE_SIZE = 46
 
 # A stretch of text in one weight and colour.
 Run = tuple[str, int, str]
@@ -72,13 +75,10 @@ def run(
     return f'<path fill="{fill}" d="{"".join(commands)}"/>', pen_x - x
 
 
-def width_of(parts: list[Run], size: float) -> float:
-    """The width of runs laid end to end."""
-    return sum(run(text, weight, size, 0, 0, fill)[1] for text, weight, fill in parts)
-
-
-def line(parts: list[Run], size: float, baseline: float, left: float) -> str:
-    """Runs laid end to end from `left`."""
+def centred_line(parts: list[Run], size: float, baseline: float) -> str:
+    """Runs laid end to end, centred on the canvas."""
+    width = sum(run(text, weight, size, 0, 0, fill)[1] for text, weight, fill in parts)
+    left = (WIDTH - width) / 2
     paths = []
     for text, weight, fill in parts:
         path, advance = run(text, weight, size, left, baseline, fill)
@@ -88,35 +88,23 @@ def line(parts: list[Run], size: float, baseline: float, left: float) -> str:
 
 
 def mark(favicon: str) -> str:
-    """The mark's drawing: favicon.svg's inner group, without its placement or the tile."""
+    """favicon.svg's inner group, without the tile, centred at MARK_Y."""
     ET.register_namespace("", SVG_NS)
     group = ET.parse(favicon).getroot().find(f"{{{SVG_NS}}}g")
-    return "".join(ET.tostring(child, encoding="unicode") for child in group)
-
-
-def lockup(favicon: str) -> str:
-    """The mark and the wordmark, centred together."""
-    mark_width = MARK_WIDTH * MARK_SCALE
-    left = (WIDTH - (mark_width + GAP + width_of(WORDMARK, WORDMARK_SIZE))) / 2
+    drawing = "".join(ET.tostring(child, encoding="unicode") for child in group)
     centre_x, centre_y = MARK_CENTRE
     return (
-        f'<g transform="translate({left + mark_width / 2} {LOCKUP_Y}) '
-        f'scale({MARK_SCALE}) translate({-centre_x} {-centre_y})">{mark(favicon)}</g>'
-        + line(WORDMARK, WORDMARK_SIZE, LOCKUP_Y + WORDMARK_SIZE * 0.35, left + mark_width + GAP)
+        f'<g transform="translate({WIDTH / 2} {MARK_Y}) scale({MARK_SCALE}) '
+        f'translate({-centre_x} {-centre_y})">{drawing}</g>'
     )
 
 
-def tagline() -> str:
-    """The tagline's two lines, each centred."""
-    lines = []
-    for text, baseline in TAGLINE:
-        parts = [(text, 600, MUTED)]
-        left = (WIDTH - width_of(parts, TAGLINE_SIZE)) / 2
-        lines.append(line(parts, TAGLINE_SIZE, baseline, left))
-    return "".join(lines)
-
-
+wordmark = centred_line(WORDMARK, WORDMARK_SIZE, WORDMARK_BASELINE)
+tagline = "".join(
+    centred_line([(text, 600, MUTED)], TAGLINE_SIZE, baseline) for text, baseline in TAGLINE
+)
 print(
     f'<svg xmlns="{SVG_NS}" viewBox="0 0 {WIDTH} {HEIGHT}">'
-    f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{BG}"/>{lockup(sys.argv[1])}{tagline()}</svg>'
+    f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{BG}"/>'
+    f"{mark(sys.argv[1])}{wordmark}{tagline}</svg>"
 )
