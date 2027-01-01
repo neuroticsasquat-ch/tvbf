@@ -85,4 +85,30 @@ describe("index.html", () => {
     expect(attr('meta[name="apple-mobile-web-app-title"]', "content")).toBe("TVBF");
     expect(attr('meta[name="theme-color"]', "content")).toBe("#0f1729");
   });
+
+  // What a link preview reads (NEU-3490). The image's size is read off the file
+  // because a wrong name still answers 200, with the SPA's HTML.
+  it("declares the link-preview tags", () => {
+    const description =
+      "Track your TV shows, discover what to watch next, and keep up with what your friends are bingeing.";
+    const og = (property: string) => attr(`meta[property="og:${property}"]`, "content");
+
+    expect(attr('meta[name="description"]', "content")).toBe(description);
+    expect(og("type")).toBe("website");
+    expect(og("site_name")).toBe("TV BingeFriend");
+    expect(og("title")).toBe("TV BingeFriend");
+    expect(og("description")).toBe(description);
+    expect(og("image")).toBe("https://app.tvbingefriend.com/og-image.png");
+    expect(og("image:width")).toBe("1200");
+    expect(og("image:height")).toBe("630");
+    expect(og("image:alt")).toBe(
+      "TV BingeFriend. Track your shows. See what your friends are bingeing.",
+    );
+    expect(attr('meta[name="twitter:card"]', "content")).toBe("summary_large_image");
+    expect(pngSize("/og-image.png")).toBe("1200x630");
+
+    // One HTML file answers every path, so a fixed og:url would claim every deep
+    // link is the home page.
+    expect(doc.querySelector('meta[property="og:url"]')).toBeNull();
+  });
 });
