@@ -138,9 +138,11 @@ frontend/images/
 - **The link-preview tags are static in `index.html`, so every path gets the same card (NEU-3490).**
   The SPA fallback answers every address with that one file. There is no `og:url`, because a fixed
   one would tell a preview fetcher that every deep link is the home page; without it the fetcher uses
-  the address that was shared. The picture is `public/og-image.png`, which
+  the address that was shared. The picture is `public/og-image-2.png`, which
   `scripts/generate-og-image.sh` draws from `scripts/og_image.py`: after changing the tagline, the
-  mark or the wordmark, re-run the shell script and commit the PNG.
+  mark or the wordmark, re-run the shell script and commit the PNG. Keep what matters inside the
+  middle 630×630, the square Slack crops to, and give a changed picture a new file name, because
+  previews cache the old one by its address.
 - **No secrets in the SPA.** Everything shipped to the browser is public. `ADMIN_TOKEN` stays server-to-server.
 - **Tailwind v4** uses `@theme` + `@plugin "..."` blocks. shadcn theme requires `popover` / `accent` / `card` / `input` / `ring` color tokens defined in the theme block.
 - **Vitest + jsdom** needs `ResizeObserver` and pointer-capture polyfills (already in `src/test/setup.ts`). Tests use MSW handlers from `src/test/msw/handlers.ts`.

@@ -410,7 +410,7 @@ The mark and the wordmark drawn together, in one of a fixed set of sizes. The he
 _Avoid_: logo, banner, header brand
 
 **Share image**:
-The one picture a link preview of the site shows: a lockup over the tagline, on the page's background. Every link to the site shows the same one.
+The one picture a link preview of the site shows: the mark over the wordmark over the tagline, on the page's background. Every link to the site shows the same one.
 _Avoid_: OG image, social card, preview image, banner
 
 **Tagline**:

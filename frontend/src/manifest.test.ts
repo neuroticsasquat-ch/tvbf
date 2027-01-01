@@ -98,14 +98,14 @@ describe("index.html", () => {
     expect(og("site_name")).toBe("TV BingeFriend");
     expect(og("title")).toBe("TV BingeFriend");
     expect(og("description")).toBe(description);
-    expect(og("image")).toBe("https://app.tvbingefriend.com/og-image.png");
+    expect(og("image")).toBe("https://app.tvbingefriend.com/og-image-2.png");
     expect(og("image:width")).toBe("1200");
     expect(og("image:height")).toBe("630");
     expect(og("image:alt")).toBe(
       "TV BingeFriend. Track your shows. See what your friends are bingeing.",
     );
     expect(attr('meta[name="twitter:card"]', "content")).toBe("summary_large_image");
-    expect(pngSize("/og-image.png")).toBe("1200x630");
+    expect(pngSize("/og-image-2.png")).toBe("1200x630");
 
     // One HTML file answers every path, so a fixed og:url would claim every deep
     // link is the home page.
