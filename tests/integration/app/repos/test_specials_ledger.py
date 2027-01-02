@@ -35,6 +35,7 @@ import inspect
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from tests.fixtures.watches import seed_watches
 from tvbf.app.repos import (
     activity_event_repo,
     episode_rating_repo,
@@ -68,7 +69,7 @@ whoever built the id list already did."""
 LEDGER: dict[str, str] = {
     # episode_repo
     "episode_repo.get_by_id": EXCLUDE_NOTHING,
-    "episode_repo.list_episode_ids_for_season": EXCLUDE_COPIED,
+    "episode_repo.list_aired_episode_ids_for_season": EXCLUDE_COPIED,
     "episode_repo.list_all_episode_ids_for_season": EXCLUDE_NOTHING,
     "episode_repo.aired_count_per_season": EXCLUDE_COPIED,
     "episode_repo.list_aired_episode_ids_for_show": EXCLUDE_BOTH,
@@ -89,7 +90,7 @@ LEDGER: dict[str, str] = {
     "episode_watch_repo.latest_watched_per_show": EXCLUDE_NOTHING,
     "episode_watch_repo.mark": BY_EXPLICIT_IDS,
     "episode_watch_repo.unmark": BY_EXPLICIT_IDS,
-    "episode_watch_repo.bulk_mark": BY_EXPLICIT_IDS,
+    "episode_watch_repo.bulk_mark_by_air_date": BY_EXPLICIT_IDS,
     "episode_watch_repo.bulk_unmark": BY_EXPLICIT_IDS,
     "episode_watch_repo.watched_in": BY_EXPLICIT_IDS,
     "episode_watch_repo.user_ids_who_watched_episode": BY_EXPLICIT_IDS,
@@ -205,7 +206,7 @@ async def _seed(session, *, show_id: int = SHOW_ID) -> Show:
 
 
 async def _watch_everything(session, user_id) -> None:
-    await episode_watch_repo.bulk_mark(
+    await seed_watches(
         session,
         user_id=user_id,
         episode_ids=[REG_S1_E1, REG_S1_E2, COPIED_S1, SPECIAL_S0_E1, SPECIAL_S0_E2],
@@ -264,7 +265,7 @@ class TestExcludeBoth:
     async def test_next_unwatched_skips_specials(self, session, make_user):
         user = await make_user()
         await _seed(session)
-        await episode_watch_repo.bulk_mark(
+        await seed_watches(
             session,
             user_id=user.id,
             episode_ids=[REG_S1_E1, REG_S1_E2],
@@ -282,7 +283,7 @@ class TestExcludeBoth:
         await _seed(session)
         session.add(UserShowWatch(user_id=user.id, show_id=SHOW_ID))
         await session.flush()
-        await episode_watch_repo.bulk_mark(
+        await seed_watches(
             session,
             user_id=user.id,
             episode_ids=[REG_S1_E1, REG_S1_E2],
@@ -352,19 +353,15 @@ class TestExcludeCopiedOnly:
         )
         assert counts == {0: 2, 1: 2}
 
-    async def test_list_episode_ids_for_season_keeps_season_zero_whole(self, session):
+    async def test_list_aired_episode_ids_for_season_keeps_season_zero_whole(self, session):
         await _seed(session)
-        assert sorted(await episode_repo.list_episode_ids_for_season(session, SHOW_ID, 0)) == [
-            SPECIAL_S0_E1,
-            SPECIAL_S0_E2,
-        ]
+        ids = await episode_repo.list_aired_episode_ids_for_season(session, SHOW_ID, 0, TODAY)
+        assert sorted(ids) == [SPECIAL_S0_E1, SPECIAL_S0_E2]
 
-    async def test_list_episode_ids_for_season_drops_the_copied_special(self, session):
+    async def test_list_aired_episode_ids_for_season_drops_the_copied_special(self, session):
         await _seed(session)
-        assert sorted(await episode_repo.list_episode_ids_for_season(session, SHOW_ID, 1)) == [
-            REG_S1_E1,
-            REG_S1_E2,
-        ]
+        ids = await episode_repo.list_aired_episode_ids_for_season(session, SHOW_ID, 1, TODAY)
+        assert sorted(ids) == [REG_S1_E1, REG_S1_E2]
 
 
 # --- exclude nothing ---------------------------------------------------------

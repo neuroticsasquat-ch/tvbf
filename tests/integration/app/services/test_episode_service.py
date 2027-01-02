@@ -5,17 +5,21 @@ test_me_routes.py for the episode endpoints, with finer assertions and direct
 service-layer execution that coverage can trace.
 """
 
+from datetime import date
+
 import pytest
 
 from tvbf.app.errors import NotFound
 from tvbf.app.services import episode_service
 from tvbf.catalog.models import Episode, Show
 
+AIRED = date(2020, 3, 14)
+
 
 async def _seed_show(
     session, *, show_id: int, episodes_per_season: dict[int, int] | None = None
 ) -> Show:
-    """Seed a show with episodes. By default 3 episodes in season 1."""
+    """Seed a show with aired episodes. By default 3 episodes in season 1."""
     show = Show(id=show_id, name=f"Show{show_id}")
     session.add(show)
     await session.flush()
@@ -24,7 +28,15 @@ async def _seed_show(
     for season, count in seasons.items():
         for n in range(1, count + 1):
             ep_id += 1
-            session.add(Episode(id=ep_id, show_id=show.id, season_number=season, episode_number=n))
+            session.add(
+                Episode(
+                    id=ep_id,
+                    show_id=show.id,
+                    season_number=season,
+                    episode_number=n,
+                    air_date=AIRED,
+                )
+            )
     await session.flush()
     return show
 

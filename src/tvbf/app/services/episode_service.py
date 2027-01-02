@@ -50,14 +50,16 @@ async def list_watched_episode_ids(db: AsyncSession, *, user_id: UUID, show_id: 
 async def bulk_mark_season(
     db: AsyncSession, *, user_id: UUID, show_id: int, season_number: int
 ) -> int:
-    """Fetch episode ids for the season; raise NotFound if none exist; bulk-insert
-    watch rows; commit; return count of episodes marked."""
-    ep_ids = await episode_repo.list_episode_ids_for_season(db, show_id, season_number)
+    """Mark a season's aired episodes as watched, each dated by its air date
+    (ADR-0018). Returns their count; raises NotFound if none has aired."""
+    now = datetime.now(UTC)
+    ep_ids = await episode_repo.list_aired_episode_ids_for_season(
+        db, show_id, season_number, now.date()
+    )
     if not ep_ids:
         raise NotFound()
 
-    now = datetime.now(UTC)
-    await episode_watch_repo.bulk_mark(db, user_id=user_id, episode_ids=ep_ids, watched_at=now)
+    await episode_watch_repo.bulk_mark_by_air_date(db, user_id=user_id, episode_ids=ep_ids, now=now)
     await activity_service.collapse_for_season(
         db, actor_id=user_id, show_id=show_id, season_number=season_number
     )
@@ -77,8 +79,8 @@ async def bulk_unmark_season(
     db: AsyncSession, *, user_id: UUID, show_id: int, season_number: int
 ) -> None:
     """Un-marking reads the *unfiltered* season list, where marking reads the
-    filtered one — so a copied special ticked by hand is still reachable from
-    the season it hangs inside (NEU-1062)."""
+    filtered one — so a copied special or an unaired episode ticked by hand is
+    still reachable from the season it hangs inside (NEU-1062)."""
     ep_ids = await episode_repo.list_all_episode_ids_for_season(db, show_id, season_number)
     if ep_ids:
         await episode_watch_repo.bulk_unmark(db, user_id=user_id, episode_ids=ep_ids)
@@ -106,15 +108,14 @@ async def list_season_progress(
 
 
 async def bulk_mark_show(db: AsyncSession, *, user_id: UUID, show_id: int) -> int:
-    """Mark all aired episodes of a show as watched. Raises NotFound if the
-    show has no aired episodes."""
-    today = datetime.now(UTC).date()
-    ep_ids = await episode_repo.list_aired_episode_ids_for_show(db, show_id, today)
+    """Mark all aired episodes of a show as watched, each dated by its air date
+    (ADR-0018). Raises NotFound if the show has no aired episodes."""
+    now = datetime.now(UTC)
+    ep_ids = await episode_repo.list_aired_episode_ids_for_show(db, show_id, now.date())
     if not ep_ids:
         raise NotFound()
 
-    now = datetime.now(UTC)
-    await episode_watch_repo.bulk_mark(db, user_id=user_id, episode_ids=ep_ids, watched_at=now)
+    await episode_watch_repo.bulk_mark_by_air_date(db, user_id=user_id, episode_ids=ep_ids, now=now)
     await activity_service.collapse_for_show(db, actor_id=user_id, show_id=show_id)
     await activity_service.emit(
         db,

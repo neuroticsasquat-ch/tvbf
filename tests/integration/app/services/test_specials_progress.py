@@ -14,9 +14,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from tests.fixtures.watches import seed_watches
 from tvbf.app.errors import NotFound
 from tvbf.app.models import UserShowWatch
-from tvbf.app.repos import episode_watch_repo
 from tvbf.app.services import episode_service, my_shows_service
 from tvbf.catalog.models import Episode, Show
 
@@ -76,7 +76,7 @@ def _special_ids(episodes: list[Episode]) -> list[int]:
 
 
 async def _mark(session, user_id, episode_ids: list[int]) -> None:
-    await episode_watch_repo.bulk_mark(
+    await seed_watches(
         session,
         user_id=user_id,
         episode_ids=episode_ids,

@@ -11,8 +11,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import update
 
+from tests.fixtures.watches import seed_watches
 from tvbf.app.models import UserShowRating, UserShowWatch
-from tvbf.app.repos import episode_watch_repo
 from tvbf.catalog.models import Episode, Show
 from tvbf.recommendations.anchors import AnchorCandidates, load_candidates, match_each
 
@@ -88,7 +88,7 @@ async def user_id(session, make_user):
         ]
     )
     await session.flush()
-    await episode_watch_repo.bulk_mark(
+    await seed_watches(
         session,
         user_id=user.id,
         episode_ids=[JUST_STARTED * 10 + 1, PEAKY_WEAK * 10 + 1],

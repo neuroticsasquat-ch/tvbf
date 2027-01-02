@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Layers, Tv } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Link, useParams, useSearchParams } from "react-router";
 import { useSeasonCast, useSeasonCrew, useShow, useShowEpisodes } from "@/api/shows";
+import { hasAired } from "@/lib/aired";
 import { seasonLabel } from "@/lib/season";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/components/AuthContext";
@@ -29,10 +30,6 @@ const DATE_FMT = new Intl.DateTimeFormat("en-US", {
 function formatAirdate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return DATE_FMT.format(new Date(y, m - 1, d));
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 export function EpisodesPage() {
@@ -107,15 +104,10 @@ export function EpisodesPage() {
     setParams(nextParams, { replace: true });
   }
 
-  const today = todayIso();
   const watched = watchedQuery.data;
   const filteredEpisodes =
     episodeFilter === "unwatched" && user
-      ? episodesQuery.data.filter((ep) => {
-          const aired = !!ep.airdate && ep.airdate <= today;
-          if (!aired) return false;
-          return !(watched?.has(ep.id) ?? false);
-        })
+      ? episodesQuery.data.filter((ep) => hasAired(ep) && !(watched?.has(ep.id) ?? false))
       : episodesQuery.data;
 
   return (
@@ -202,94 +194,98 @@ export function EpisodesPage() {
         </TabsList>
 
         <TabsContent value="episodes">
-        <section>
-          <div className="mb-3 flex items-center justify-end gap-2">
-            {/* The tab label carries the visible title and count; this stays for
+          <section>
+            <div className="mb-3 flex items-center justify-end gap-2">
+              {/* The tab label carries the visible title and count; this stays for
                 the document outline and screen readers. */}
-            <h2 className="sr-only">
-              Episodes{" "}
-              <span className="font-normal text-muted-foreground">({episodesQuery.data.length})</span>
-            </h2>
-            {user && (
-              <div
-                role="radiogroup"
-                aria-label="Filter episodes"
-                className="inline-flex rounded border border-border text-sm"
-              >
-                {(["all", "unwatched"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="radio"
-                    aria-checked={episodeFilter === key}
-                    onClick={() => setEpisodeFilter(key)}
-                    className={`px-3 py-1 capitalize ${
-                      episodeFilter === key
-                        ? "bg-foreground text-background"
-                        : "text-foreground hover:bg-accent"
-                    }`}
-                  >
-                    {key}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              <h2 className="sr-only">
+                Episodes{" "}
+                <span className="font-normal text-muted-foreground">
+                  ({episodesQuery.data.length})
+                </span>
+              </h2>
+              {user && (
+                <div
+                  role="radiogroup"
+                  aria-label="Filter episodes"
+                  className="inline-flex rounded border border-border text-sm"
+                >
+                  {(["all", "unwatched"] as const).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="radio"
+                      aria-checked={episodeFilter === key}
+                      onClick={() => setEpisodeFilter(key)}
+                      className={`px-3 py-1 capitalize ${
+                        episodeFilter === key
+                          ? "bg-foreground text-background"
+                          : "text-foreground hover:bg-accent"
+                      }`}
+                    >
+                      {key}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
-          {episodesQuery.data.length === 0 ? (
-            <p className="py-16 text-center text-muted-foreground">No episodes for this season.</p>
-          ) : filteredEpisodes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No unwatched episodes.</p>
-          ) : (
-            <ul className="space-y-3">
-              {filteredEpisodes.map((ep) => {
-                const thumbnail = ep.image_medium ?? seasonImage;
-                return (
-                  <li key={ep.id} className="border border-border rounded p-3 hover:bg-accent">
-                    <div className="flex items-center gap-4">
-                      <Link
-                        to={`/episodes/${ep.id}`}
-                        className="flex min-w-0 flex-1 items-center gap-4"
-                      >
-                        {thumbnail ? (
-                          <img
-                            src={thumbnail}
-                            alt=""
-                            className="w-32 aspect-video object-cover rounded shrink-0"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div
-                            aria-hidden
-                            className="w-32 aspect-video rounded shrink-0 bg-muted text-muted-foreground flex items-center justify-center"
-                          >
-                            <Tv className="h-6 w-6" />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs text-muted-foreground leading-tight">
-                            S{ep.season}E{ep.number ?? "—"}
-                          </p>
-                          {ep.name && (
-                            <p className="text-sm font-semibold text-foreground leading-tight truncate">
-                              {ep.name}
-                            </p>
+            {episodesQuery.data.length === 0 ? (
+              <p className="py-16 text-center text-muted-foreground">
+                No episodes for this season.
+              </p>
+            ) : filteredEpisodes.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No unwatched episodes.</p>
+            ) : (
+              <ul className="space-y-3">
+                {filteredEpisodes.map((ep) => {
+                  const thumbnail = ep.image_medium ?? seasonImage;
+                  return (
+                    <li key={ep.id} className="border border-border rounded p-3 hover:bg-accent">
+                      <div className="flex items-center gap-4">
+                        <Link
+                          to={`/episodes/${ep.id}`}
+                          className="flex min-w-0 flex-1 items-center gap-4"
+                        >
+                          {thumbnail ? (
+                            <img
+                              src={thumbnail}
+                              alt=""
+                              className="w-32 aspect-video object-cover rounded shrink-0"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden
+                              className="w-32 aspect-video rounded shrink-0 bg-muted text-muted-foreground flex items-center justify-center"
+                            >
+                              <Tv className="h-6 w-6" />
+                            </div>
                           )}
-                          <p className="text-xs text-muted-foreground leading-tight">
-                            {ep.airdate ? formatAirdate(ep.airdate) : "TBA"}
-                            {ep.runtime ? ` · ${ep.runtime} min` : ""}
-                          </p>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs text-muted-foreground leading-tight">
+                              S{ep.season}E{ep.number ?? "—"}
+                            </p>
+                            {ep.name && (
+                              <p className="text-sm font-semibold text-foreground leading-tight truncate">
+                                {ep.name}
+                              </p>
+                            )}
+                            <p className="text-xs text-muted-foreground leading-tight">
+                              {ep.airdate ? formatAirdate(ep.airdate) : "TBA"}
+                              {ep.runtime ? ` · ${ep.runtime} min` : ""}
+                            </p>
+                          </div>
+                        </Link>
+                        <div className="ml-auto shrink-0">
+                          <EpisodeWatchCheckbox showId={ep.show_id} episodeId={ep.id} />
                         </div>
-                      </Link>
-                      <div className="ml-auto shrink-0">
-                        <EpisodeWatchCheckbox showId={ep.show_id} episodeId={ep.id} />
                       </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
         </TabsContent>
 

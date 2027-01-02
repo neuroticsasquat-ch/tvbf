@@ -9,12 +9,13 @@ specials predicate rather than inheriting one — see `catalog/episodes.py`, and
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, func, not_, select
+from sqlalchemy import and_, func, literal, not_, select
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tvbf.app.models import UserEpisodeWatch
+from tvbf.app.watch_dates import air_date_watch_date
 from tvbf.catalog.episodes import IS_COPIED_SPECIAL, IS_SPECIAL
 from tvbf.catalog.models import Episode
 
@@ -247,17 +248,25 @@ async def latest_watched_per_show(
     return {sid: ts for sid, ts in rows}
 
 
-async def bulk_mark(
+async def bulk_mark_by_air_date(
     db: AsyncSession,
     *,
     user_id: UUID,
     episode_ids: list[int],
-    watched_at: datetime,
+    now: datetime,
 ) -> None:
-    rows = [
-        {"user_id": user_id, "episode_id": ep_id, "watched_at": watched_at} for ep_id in episode_ids
-    ]
-    stmt = pg_insert(UserEpisodeWatch).values(rows)
+    """Mark these episodes watched, each dated by its air date and never after
+    `now` (ADR-0018). An episode already marked keeps the date it has.
+
+    Nobody recorded when a bulk-marked episode was seen, and stamping it with the
+    click made a show somebody caught up on look recently watched (NEU-3491).
+    """
+    rows = select(
+        literal(user_id, UserEpisodeWatch.user_id.type),
+        Episode.id,
+        air_date_watch_date(Episode.air_date, literal(now, UserEpisodeWatch.watched_at.type)),
+    ).where(Episode.id.in_(episode_ids))
+    stmt = pg_insert(UserEpisodeWatch).from_select(["user_id", "episode_id", "watched_at"], rows)
     stmt = stmt.on_conflict_do_nothing(index_elements=["user_id", "episode_id"])
     await db.execute(stmt)
 
