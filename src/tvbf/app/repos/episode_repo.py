@@ -23,10 +23,11 @@ async def get_by_id(db: AsyncSession, episode_id: int) -> Episode | None:
     return await db.get(Episode, episode_id)
 
 
-async def list_episode_ids_for_season(
-    db: AsyncSession, show_id: int, season_number: int
+async def list_aired_episode_ids_for_season(
+    db: AsyncSession, show_id: int, season_number: int, today: date
 ) -> list[int]:
-    """A season's episodes, minus any copied special hanging inside it.
+    """A season's aired episodes, minus any copied special hanging inside it —
+    what "mark the season watched" marks (NEU-3491).
 
     Season 0 is *not* excluded: marking the Specials season is a deliberate act
     and stays available. What a regular season must not sweep up is the invented
@@ -36,6 +37,8 @@ async def list_episode_ids_for_season(
         select(Episode.id).where(
             Episode.show_id == show_id,
             Episode.season_number == season_number,
+            Episode.air_date.is_not(None),
+            Episode.air_date <= today,
             not_(IS_COPIED_SPECIAL),
         )
     )
@@ -48,11 +51,11 @@ async def list_all_episode_ids_for_season(
     """A season's episodes, specials included — this backs *un*-marking a season.
 
     The season-grain twin of the show-grain pair above: marking reads the
-    filtered `list_episode_ids_for_season`, un-marking reads this one. The
+    filtered `list_aired_episode_ids_for_season`, un-marking reads this one. The
     asymmetry is the point. Sharing one filtered query between the two would
-    leave a copied special that was ticked individually unreachable from its own
-    season, which is the same orphaning `list_episode_ids_for_show` exists to
-    prevent one grain up.
+    leave a copied special, or an unaired episode, that was ticked individually
+    unreachable from its own season, which is the same orphaning
+    `list_episode_ids_for_show` exists to prevent one grain up.
     """
     result = await db.execute(
         select(Episode.id).where(

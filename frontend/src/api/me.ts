@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { toast } from "sonner";
 import { apiFetch } from "./client";
 import type { ApiError } from "./client";
+import { hasAired } from "@/lib/aired";
 import { offerPushNudge } from "@/lib/pushNudge";
 import { localToday } from "./today";
 import type {
@@ -386,13 +387,12 @@ export function useUnmarkEpisode() {
   });
 }
 
-function seasonEpisodeIds(
+function cachedSeasonEpisodes(
   qc: ReturnType<typeof useQueryClient>,
   showId: number,
   season: number,
-): number[] {
-  const cached = qc.getQueryData<EpisodeOut[]>(["show-episodes", showId, season]);
-  return cached?.map((ep) => ep.id) ?? [];
+): EpisodeOut[] {
+  return qc.getQueryData<EpisodeOut[]>(["show-episodes", showId, season]) ?? [];
 }
 
 export function useMarkSeason() {
@@ -405,8 +405,9 @@ export function useMarkSeason() {
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: ["watched-episodes", vars.showId] });
       const snap = snapshotWatched(qc, vars.showId);
-      const ids = seasonEpisodeIds(qc, vars.showId, vars.season);
-      applyWatchedUpdate(qc, snap.key, snap.prev, (s) => ids.forEach((id) => s.add(id)));
+      // Aired episodes only, as the server marks them (NEU-3491).
+      const aired = cachedSeasonEpisodes(qc, vars.showId, vars.season).filter((ep) => hasAired(ep));
+      applyWatchedUpdate(qc, snap.key, snap.prev, (s) => aired.forEach((ep) => s.add(ep.id)));
       return snap;
     },
     onError: (_err, _vars, ctx) => {
@@ -426,8 +427,8 @@ export function useUnmarkSeason() {
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: ["watched-episodes", vars.showId] });
       const snap = snapshotWatched(qc, vars.showId);
-      const ids = seasonEpisodeIds(qc, vars.showId, vars.season);
-      applyWatchedUpdate(qc, snap.key, snap.prev, (s) => ids.forEach((id) => s.delete(id)));
+      const episodes = cachedSeasonEpisodes(qc, vars.showId, vars.season);
+      applyWatchedUpdate(qc, snap.key, snap.prev, (s) => episodes.forEach((ep) => s.delete(ep.id)));
       return snap;
     },
     onError: (_err, _vars, ctx) => {

@@ -3,6 +3,7 @@ import { useAuth } from "./AuthContext";
 import { useMarkSeason, useUnmarkSeason, useWatchedEpisodes } from "@/api/me";
 import { useShowEpisodes } from "@/api/shows";
 import { Button } from "@/components/ui/button";
+import { hasAired } from "@/lib/aired";
 
 export function SeasonWatchToggle({ showId, season }: { showId: number; season: number }) {
   const { user } = useAuth();
@@ -13,10 +14,10 @@ export function SeasonWatchToggle({ showId, season }: { showId: number; season: 
 
   if (!user) return null;
 
-  const total = episodes?.length ?? 0;
-  const watchedInSeason =
-    episodes && watched ? episodes.filter((ep) => watched.has(ep.id)).length : 0;
-  const fullyWatched = total > 0 && watchedInSeason === total;
+  // Aired episodes only, which is what a season mark covers (NEU-3491): a season
+  // still airing reads watched once everything out so far is ticked.
+  const aired = episodes?.filter((ep) => hasAired(ep)) ?? [];
+  const fullyWatched = aired.length > 0 && aired.every((ep) => watched?.has(ep.id));
 
   function onClick() {
     if (fullyWatched) unmark.mutate({ showId, season });
@@ -29,7 +30,7 @@ export function SeasonWatchToggle({ showId, season }: { showId: number; season: 
       variant={fullyWatched ? "outline" : "default"}
       size="sm"
       onClick={onClick}
-      disabled={total === 0}
+      disabled={aired.length === 0}
       aria-pressed={fullyWatched}
       title={
         fullyWatched ? "Season fully watched — click to unmark" : "Click to mark season watched"

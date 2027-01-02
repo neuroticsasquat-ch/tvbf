@@ -208,6 +208,14 @@ _Avoid_: watchlist, favorites, following
 **Watch Next**:
 The computed next unwatched episode for each show in a user's My Shows.
 
+**Watch date**:
+The date one user's watch of one episode carries. For an episode marked on its own it is the moment of the mark. For an episode marked by a **bulk mark**, or brought in by an import, nobody recorded when it was seen, so its air date stands in. A show's **last watched** is its newest watch date and its **first watched** its oldest. A watch date says when the episode was seen, as best we know. When the user acted is an **activity**.
+_Avoid_: mark date, watched at (the storage term), date watched
+
+**Bulk mark**:
+Marking a whole season or a whole show watched in one action. It covers the episodes that have aired and are not yet marked, and leaves the ones already marked as they are. Each episode it marks takes its air date as its **watch date**, so catching up on old seasons does not make a show look recently watched. It is one **activity**, dated when the user acted.
+_Avoid_: batch (a recommendations term), mass mark, mark all
+
 **Connection**:
 A link between two users, in one of three states: pending, accepted, or blocked. Friend-scoped features read only accepted connections.
 _Avoid_: friend, follow, relationship, requested (the state is `pending`)

@@ -12,8 +12,9 @@ from decimal import Decimal
 
 import pytest
 
+from tests.fixtures.watches import seed_watches
 from tvbf.app.models import UserRecommendationDismissal, UserShowWatch
-from tvbf.app.repos import episode_rating_repo, episode_watch_repo, show_rating_repo
+from tvbf.app.repos import episode_rating_repo, show_rating_repo
 from tvbf.catalog.models import Episode, Show
 from tvbf.recommendations.payload import (
     INTERESTED_CAP,
@@ -100,7 +101,7 @@ class TestTheShape:
     async def test_a_row_is_title_year_pct_and_stars(self, session, make_user, shows):
         user = await make_user()
         await _track(session, user.id, THIRD)
-        await episode_watch_repo.bulk_mark(
+        await seed_watches(
             session, user_id=user.id, episode_ids=[THIRD + 1, THIRD + 2], watched_at=RECENTLY
         )
         await show_rating_repo.upsert(session, user_id=user.id, show_id=THIRD, stars=Decimal("4.5"))
@@ -315,9 +316,7 @@ class TestExclusion:
         """Watched, barely, recently, and not in My Shows: no tier in §5.1 covers
         it, and it must still never be recommended back."""
         user = await make_user()
-        await episode_watch_repo.bulk_mark(
-            session, user_id=user.id, episode_ids=[FIRST + 1], watched_at=RECENTLY
-        )
+        await seed_watches(session, user_id=user.id, episode_ids=[FIRST + 1], watched_at=RECENTLY)
         await session.flush()
 
         payload = await build_payload(session, user_id=user.id, model=MODEL, now=NOW)
@@ -356,7 +355,7 @@ class TestExclusion:
         user = await make_user()
         await _track(session, user.id, FIRST)
         await _track(session, user.id, SECOND)
-        await episode_watch_repo.bulk_mark(
+        await seed_watches(
             session, user_id=user.id, episode_ids=[THIRD + 1, THIRD + 2], watched_at=RECENTLY
         )
         await show_rating_repo.upsert(

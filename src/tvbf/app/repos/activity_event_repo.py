@@ -70,8 +70,10 @@ async def delete_episode_events_for_season(
     """Collapse this actor's watched_episode events for the season into the
     `watched_season` event replacing them.
 
-    Scoped to the episodes the season mark actually covers — the same predicate
-    `episode_repo.list_episode_ids_for_season` carries (NEU-1062). A collapse
+    Scoped by the same specials predicate the season mark's
+    `episode_repo.list_aired_episode_ids_for_season` carries (NEU-1062). It does not
+    carry that query's aired clause, so a single mark on an unaired episode is still
+    collapsed here (NEU-3491 left which events collapse unchanged). A collapse
     wider than the mark deletes the feed item for a copied special somebody
     ticked by hand while leaving its watch row standing, and the `watched_season`
     event substituted for it never covered that episode. §5 of the spec is

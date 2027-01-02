@@ -355,6 +355,19 @@ tasks:
     cmds:
       - "{{.EXEC}} python -m tvbf.jobs.episode_repoint report"
 
+  redate:bulk-watches:
+    desc: 'Date past bulk marks by air date, once — run the report first (NEU-3491)'
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.bulk_watch_redate redate"
+
+  redate:bulk-watches:report:
+    desc: 'Count what the bulk-mark re-date would change, as JSON (NEU-3491)'
+    # `silent` for the same reasons `repoint:episodes:report` needs them: the
+    # report is the process stdout, so go-task's banner would corrupt it.
+    silent: true
+    cmds:
+      - "{{.EXEC}} python -m tvbf.jobs.bulk_watch_redate report"
+
   retire:orphans:
     desc: 'Re-point every TV Maze orphan onto its TMDB counterpart, delete the rest (NEU-1146)'
     cmds:

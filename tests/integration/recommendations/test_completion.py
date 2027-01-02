@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from tvbf.app.repos import episode_watch_repo
+from tests.fixtures.watches import seed_watches
 from tvbf.catalog.models import Episode, Show
 from tvbf.recommendations.completion import completion_for_shows
 
@@ -70,9 +70,7 @@ async def _seed(session) -> None:
 
 
 async def _watch(session, user_id, episode_ids, *, when: datetime) -> None:
-    await episode_watch_repo.bulk_mark(
-        session, user_id=user_id, episode_ids=episode_ids, watched_at=when
-    )
+    await seed_watches(session, user_id=user_id, episode_ids=episode_ids, watched_at=when)
     await session.flush()
 
 

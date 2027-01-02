@@ -4,6 +4,8 @@ Merges tests from tests/test_me_routes.py and the me handler tests from
 tests/test_route_handlers.py.
 """
 
+from datetime import date
+
 import pytest
 from fastapi import HTTPException, Request
 from httpx import ASGITransport, AsyncClient
@@ -17,6 +19,8 @@ from tvbf.config import get_settings
 from tvbf.main import app
 from tvbf.routers import me as me_router
 
+AIRED = date(2020, 3, 14)
+
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
@@ -28,7 +32,13 @@ async def _seed_show(session, *, show_id: int, name: str = "S", episodes: int = 
     await session.flush()
     for i in range(1, episodes + 1):
         session.add(
-            Episode(id=show_id * 100 + i, show_id=show.id, season_number=1, episode_number=i)
+            Episode(
+                id=show_id * 100 + i,
+                show_id=show.id,
+                season_number=1,
+                episode_number=i,
+                air_date=AIRED,
+            )
         )
     await session.flush()
     return show
@@ -42,7 +52,15 @@ async def _seed_show_with_seasons(session, *, show_id: int, seasons: dict[int, i
     for season, count in seasons.items():
         for n in range(1, count + 1):
             ep_id += 1
-            session.add(Episode(id=ep_id, show_id=show.id, season_number=season, episode_number=n))
+            session.add(
+                Episode(
+                    id=ep_id,
+                    show_id=show.id,
+                    season_number=season,
+                    episode_number=n,
+                    air_date=AIRED,
+                )
+            )
     await session.flush()
     return show
 

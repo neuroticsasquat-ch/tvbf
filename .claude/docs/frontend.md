@@ -75,6 +75,7 @@ frontend/src/
                        # SearchOverlay computes "a search is running" and reports it via `onBusyChange`; AppShell's HeaderSearch draws it (NEU-1502)
                        # SearchOverlay's show sort defaults to Popularity (`-popularity`), persisted under `search-sort-v2` (NEU-1513)
     EpisodeWatchCheckbox.tsx, SeasonWatchCheckbox.tsx, ShowWatchCheckbox.tsx
+    SeasonWatchToggle.tsx # the episodes page's season button; like SeasonWatchCheckbox it judges by aired episodes only (NEU-3491)
     ShowCard.tsx, ShowList.tsx, ShowGrid.tsx, MyShowCard.tsx, NextEpisodeCard.tsx
     BackButton.tsx     # the header's back chevron, on every page but the five tabs and /login: an installed PWA has no browser toolbar. Goes back through history (`history.state.idx`, so never wipe that state), or to the page's parent when the app was opened on it; closes the search overlay first
     BrandLockup.tsx    # the mark + wordmark, header and hero sizes; the only place the app draws either (NEU-1509). The share image draws its own copy, in scripts/og_image.py (NEU-3490)
@@ -88,6 +89,7 @@ frontend/src/
     usePersistedSort.ts, usePersistedView.ts  # validated localStorage state; usePersistedString.ts is NOT validated
     useFieldErrors.ts  # one form's per-field messages, server-sent and client-checked alike, plus the aria-describedby join (NEU-1196, NEU-1169)
   lib/
+    aired.ts           # hasAired: dated, and on or before today's UTC date — the server's rule for what a season mark covers, so the season toggle and the optimistic tick share it (NEU-3491)
     anchorList.ts      # the "X, Y and Z" join, no Oxford comma, as name/separator pairs so each name can be a link (NEU-3033)
     handle.ts          # normaliseHandle + the handle shape regex — the only server rule the SPA mirrors (NEU-1169)
     userLabel.ts       # nameWithHandle: the same pairing where a surface builds prose or an accessible name
